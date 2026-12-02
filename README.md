@@ -14,9 +14,9 @@ Personal, non-commercial project. No AI features. Everything runs on free tiers.
 |---|---|
 | 1. Audit and plan | Done: [docs/PLAN.md](docs/PLAN.md) |
 | 2. Foundation: accounts, dashboard, playlists, rooms and lobby | Done |
-| 3. Live game engine and multiplayer rounds | **Done** (this release) |
-| 4. Playlist import (YouTube, Deezer, CSV, paste) | Next |
-| 5. Automatic audio matching in the background | Planned |
+| 3. Live game engine and multiplayer rounds | Done |
+| 4. Playlist import (links, exported files, pasted lists) | **Done** (this release) |
+| 5. Automatic audio matching in the background | **Done** (this release) |
 | 6. Race, Elimination and Team modes, themes | Planned |
 | 7. Profiles, stats, history, leaderboards | Planned (tables already exist) |
 | 8. Hardening and testing | Planned |
@@ -26,6 +26,11 @@ Personal, non-commercial project. No AI features. Everything runs on free tiers.
 - Dashboard with quick actions, your playlists and the theme playlists.
 - **15 built-in theme playlists** (Global Mix, Pop, Rock, Hip-Hop, Electronic, K-Pop, Latin, Country, Bollywood, Movie Songs and the 80s through 2020s). 298 of their 310 songs are pinned to an iTunes preview and are playable.
 - Your own playlists: create, rename, describe, choose who can see them, delete, add songs by title and artist, remove songs. Every track shows its status.
+- **Importing playlists** (see [Importing](#importing) for what each service allows):
+  - **Links:** YouTube and YouTube Music playlists, Deezer playlists and albums, Apple Music albums.
+  - **Files:** Spotify's own data export (`Playlist1.json`), CSV files from playlist-export tools, Apple Music playlist exports (.txt or .xml), any CSV with title and artist columns.
+  - **Pasted lists:** “Title - Artist” lines. “Artist - Title” works too, because matching tries both readings.
+- **Automatic matching.** The game server finds an official 30-second preview for each imported song in the background, and the playlist page shows live progress. Uncertain matches wait for you to choose “Use it” or “Not it”. Songs without a preview can be looked up again.
 - Rooms: the host picks a playlist and settings and gets a room code and an invite link. Players join by code or link. The lobby updates live and shows who's host and who's ready. The host can remove players and change the game. Anyone can leave, and if the host leaves, the room passes to the next player.
 - **Live games (Classic mode)**, run by the game server in `apps/server`:
   - Everyone hears the same clip at the same moment and answers by multiple choice or by typing the title (small typos are forgiven).
@@ -36,8 +41,7 @@ Personal, non-commercial project. No AI features. Everything runs on free tiers.
   - Results are saved, and account holders build up lifetime stats (Phase 7 shows them).
 
 ### Not yet
-- **Matching songs you add yourself.** They stay "Pending" until Phase 5, and only songs that are already matched can be played.
-- Importing playlists from links or CSV files (Phase 4), the Race, Elimination and Team modes (Phase 6), and profiles and leaderboards (Phase 7).
+- The Race, Elimination and Team modes (Phase 6), and profiles and leaderboards (Phase 7).
 - Hosting the game server online. It runs locally now; `render.yaml` describes the free Render service for when you deploy.
 
 ## Project layout
@@ -98,6 +102,34 @@ npm run lint
 npm run build
 ```
 
+## Importing
+
+Only official, documented APIs are used, and nothing is scraped. What each service allows:
+
+| Source | How | Why |
+|---|---|---|
+| YouTube, YouTube Music | Paste a playlist link | YouTube Data API v3. Needs a free API key in `YOUTUBE_API_KEY` (see below). Automatic mixes (“RD…” lists) and Liked songs are private, so they can't be read. |
+| Deezer | Paste a playlist or album link | Deezer's public API, no key. Deezer is closed in some countries, India included, but its track lists still read fine. The audio always comes from Apple. |
+| Apple Music | Album: paste the link. Playlist: export it from the Music app (or iTunes) with *File › Library › Export Playlist…* and upload the file | Albums come through the free iTunes Lookup API and play straight away. Reading playlists needs Apple's paid developer program. |
+| Spotify | Upload `Playlist1.json` from *Download your data* on your Spotify account's Privacy page, or a CSV from a playlist-export tool | Since February 2026, Spotify's API returns a playlist's songs only to an app that the playlist's owner signs in to with Premium, with at most 5 approved users per app ([Spotify's migration guide](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide)). |
+
+An import holds up to 500 songs. Files and pasted lists are read in the browser and previewed before anything is saved, and the server checks every row again. Ids, ISRCs and artwork from uploaded files are ignored, because song records are shared between playlists.
+
+**Matching** runs in the game server (`apps/server/src/matcher.ts`). For each song it tries three things in order:
+1. Reuse a match another playlist already found.
+2. Reuse a match for the same recording (same ISRC).
+3. Search Apple's catalogue (the `US` store, then `IN`) and score the results with plain string similarity. Remixes, live and karaoke versions score lower unless you asked for one.
+
+It handles about 15 songs a minute, because the iTunes API allows roughly 20 calls a minute.
+
+### YouTube API key (optional, free)
+1. In [Google Cloud Console](https://console.cloud.google.com/), create a project.
+2. In *APIs & Services → Library*, enable **YouTube Data API v3**.
+3. In *APIs & Services → Credentials → Create credentials → API key*, create a key and restrict it to YouTube Data API v3.
+4. Add `YOUTUBE_API_KEY=...` to `apps/web/.env.local` (and to Vercel later). It's server-only, so give it no `NEXT_PUBLIC_` prefix.
+
+The free quota is 10,000 units a day. An import uses 1 unit per 50 songs.
+
 ## Security model
 - **Row-level security is on for every table.** Clients can read only what they're allowed to see.
 - Users write only their own profile fields, playlist details, track order and removals, and friendships.
@@ -113,4 +145,5 @@ npm run build
 ## Free-tier notes
 - **Supabase Free:** pauses a project after 7 days without activity (unpause it from the dashboard). Also 500 MB database, 200 concurrent Realtime connections and 50k monthly active users. All of these are plenty for friends.
 - **Vercel Hobby** (planned host for `apps/web`): free for non-commercial use, which this project is.
-- **Audio:** only official 30-second previews, from iTunes now and Deezer later. No audio is downloaded or stored.
+- **Audio:** only official 30-second previews from Apple's iTunes catalogue. No audio is downloaded or stored.
+- **YouTube Data API:** 10,000 free units a day. Importing a 500-song playlist uses about 11.

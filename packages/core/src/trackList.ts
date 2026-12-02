@@ -13,7 +13,7 @@ export interface ParsedLine {
   swappable: boolean;
 }
 
-export function parseTrackList(text: string): ParsedLine[] {
+export function parseTrackList(text: string, limit = MAX_PASTED_TRACKS): ParsedLine[] {
   const items: ParsedLine[] = [];
   for (const raw of String(text ?? '').split(/\r?\n/)) {
     const line = raw.replace(/^\s*(\d+[.)]\s*|[-*•]\s+)/, '').trim();
@@ -30,7 +30,7 @@ export function parseTrackList(text: string): ParsedLine[] {
     } else {
       items.push({ line, title: cleanText(line, TEXT_LIMITS.title), artist: '', swappable: false });
     }
-    if (items.length >= MAX_PASTED_TRACKS) break;
+    if (items.length >= limit) break;
   }
   return items;
 }

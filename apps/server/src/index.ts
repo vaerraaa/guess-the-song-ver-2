@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { createClient } from '@supabase/supabase-js';
 import { WebSocketServer } from 'ws';
 import { Hub } from './hub.ts';
+import { Matcher } from './matcher.ts';
 import { originAllowed, parseOrigins } from './origins.ts';
 import { createSupabaseStore } from './store.ts';
 
@@ -13,6 +14,12 @@ const SECRET_KEY = process.env.SUPABASE_SECRET_KEY ?? '';
 const PORT = Number(process.env.PORT ?? 4000);
 // Comma-separated. A `*.` entry matches one subdomain level, e.g. http://*.localhost:3000.
 const ALLOWED_ORIGINS = parseOrigins(process.env.ALLOWED_ORIGINS ?? 'http://localhost:3000,http://127.0.0.1:3000,http://*.localhost:3000');
+// iTunes storefronts searched in turn when matching imported songs.
+const MATCH_STOREFRONTS = (process.env.MATCH_STOREFRONTS ?? 'US,IN')
+  .split(',')
+  .map((s) => s.trim().toUpperCase())
+  .filter((s) => /^[A-Z]{2}$/.test(s));
+const MATCHING = process.env.MATCHING !== 'off';
 const isAllowed = (origin: string | undefined) => originAllowed(origin, ALLOWED_ORIGINS);
 
 if (!SUPABASE_URL || !SECRET_KEY) {
@@ -31,13 +38,21 @@ async function verifyToken(token: string): Promise<string | null> {
 }
 
 const hub = new Hub(createSupabaseStore(db), verifyToken);
+const matcher = new Matcher(db, { storefronts: MATCH_STOREFRONTS.length ? MATCH_STOREFRONTS : ['US'] });
 
 const http = createServer((req, res) => {
   const origin = req.headers.origin;
   if (origin && isAllowed(origin)) res.setHeader('access-control-allow-origin', origin);
   if (req.url === '/health' || req.url === '/') {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-    res.end(JSON.stringify({ ok: true, ...hub.stats }));
+    res.end(JSON.stringify({ ok: true, ...hub.stats, matching: MATCHING ? (matcher.running ? 'busy' : 'idle') : 'off' }));
+    return;
+  }
+  // The web app pokes this after an import so matching starts at once (and a sleeping free
+  // instance wakes up). It only makes the worker look for queued jobs, so it needs no auth.
+  if (req.url === '/poke' && (req.method === 'POST' || req.method === 'GET')) {
+    if (MATCHING) matcher.poke();
+    res.writeHead(204, { 'cache-control': 'no-store' }).end();
     return;
   }
   res.writeHead(404).end();
@@ -82,13 +97,16 @@ const restored = await hub.restore().catch((error) => {
   return 0;
 });
 
+if (MATCHING) matcher.start();
+
 http.listen(PORT, () => {
-  console.log(`Game server on http://localhost:${PORT} (rooms restored: ${restored}; origins: ${ALLOWED_ORIGINS.join(', ')})`);
+  console.log(`Game server on http://localhost:${PORT} (rooms restored: ${restored}; origins: ${ALLOWED_ORIGINS.join(', ')}; matching: ${MATCHING ? MATCH_STOREFRONTS.join(', ') : 'off'})`);
 });
 
 function shutdown() {
   clearInterval(heartbeat);
   clearInterval(sweeper);
+  matcher.stop();
   hub.closeAll();
   http.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 3_000).unref();

@@ -1,13 +1,17 @@
 # Game server
 
-The authoritative game engine. Browsers connect over a WebSocket. The server alone decides when rounds start and end, which song plays, whether an answer is right, and every score.
+This server does two jobs. It runs the authoritative game engine, and it runs the background worker that matches imported songs to official previews.
+
+The game engine: Browsers connect over a WebSocket. The server alone decides when rounds start and end, which song plays, whether an answer is right, and every score.
 
 ```
 src/index.ts    HTTP (GET /health) + WebSocket upgrade on /ws, origin check, heartbeat
 src/hub.ts      connections ↔ rooms: sign-in check, rate limits, per-player views
 src/engine.ts   one RoomEngine per open room: rounds, answers, scoring, snapshots
 src/store.ts    Supabase (service_role) reads and writes
-src/audio.ts    fresh preview links from the iTunes Lookup API
+src/audio.ts    fresh preview links (iTunes Lookup API) and catalogue search (iTunes Search API)
+src/matcher.ts  background matching of imported songs (queue in background_jobs)
+scripts/        debugging aids: playlist-status.ts, try-match.ts
 test/           engine tests with a hand-driven clock and an in-memory store
 ```
 
@@ -29,6 +33,8 @@ Locally it reads the Supabase settings from `apps/web/.env.local`. It needs:
 | `SUPABASE_SECRET_KEY` | The secret key (`sb_secret_…`). Server-only, never in the browser. |
 | `ALLOWED_ORIGINS` | Sites allowed to connect, comma-separated. `*.` matches one subdomain level. Default: `http://localhost:3000,http://127.0.0.1:3000,http://*.localhost:3000`. |
 | `PORT` | Default 4000. Render sets it for you. |
+| `MATCH_STOREFRONTS` | iTunes stores searched when matching, in order. Default `US,IN`. |
+| `MATCHING` | Set to `off` to run without the matching worker. |
 
 The web app finds the server via `NEXT_PUBLIC_GAME_SERVER_URL` (default `ws://localhost:4000`).
 
@@ -41,6 +47,20 @@ The web app finds the server via `NEXT_PUBLIC_GAME_SERVER_URL` (default `ws://lo
 5. After the last round, results go to `game_results`. `record_game_stats` adds them to lifetime stats for account holders (guests get none).
 
 The full room state, including the songs still to come, is snapshotted to `game_snapshots` after every change. That table has no user grants, so only this server can read it. After a restart the server reloads those snapshots and keeps the timers going. Browsers reconnect on their own and pick up where they were.
+
+## Matching imported songs
+
+Importing a playlist queues a job in `background_jobs`. The web app then calls `POST /poke`, so the worker starts at once (or a sleeping instance wakes up). The worker also checks the queue every 5 seconds. Once a minute it queues any playlist whose songs have been waiting too long.
+
+- `claim_match_job` hands out one job at a time with `FOR UPDATE SKIP LOCKED` and a 2-minute lock, which the worker keeps renewing. If the worker dies, the lock runs out and the next claim resets the songs it left half-done.
+- For each song the worker tries, in order:
+  1. an accepted match for the same song;
+  2. an accepted match for the same ISRC;
+  3. a search of the iTunes catalogue in each storefront, scored with `scoreCandidate` from `packages/core`.
+- A score of 0.85 or more is accepted, 0.6 to 0.85 asks the playlist owner, and anything lower is "unavailable".
+- A line like "A - B" might be "Artist - Title", so it is scored both ways round. If the swapped reading wins, the track moves to the right song record.
+- Searches are limited to 16 a minute. If Apple answers "too many requests", the worker waits a minute and tries again.
+- `finish_match_job` closes a job only when no song in the playlist is still pending, so songs added during a run aren't lost.
 
 ## Deploying on Render (free)
 

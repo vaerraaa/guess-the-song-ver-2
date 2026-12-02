@@ -1,6 +1,8 @@
 import 'server-only';
-import { TEXT_LIMITS, type TrackStatus, cleanText, songKey } from '@gts/core';
+import { type ImportRow, type SourceProvider, TEXT_LIMITS, type TrackStatus, cleanText, songKey } from '@gts/core';
+import { after } from 'next/server';
 import type { CurrentUser } from '@/lib/auth';
+import { GAME_SERVER_URL } from '@/lib/env';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 
@@ -15,6 +17,7 @@ export interface PlaylistSummary {
   title: string;
   description: string | null;
   sourceProvider: string;
+  sourceUrl: string | null;
   tags: string[];
   visibility: Visibility;
   updatedAt: string;
@@ -36,7 +39,7 @@ export interface PlaylistTrack {
 export class PlaylistError extends Error {}
 
 const SUMMARY_COLUMNS =
-  'id, owner_id, title, description, source_provider, tags, visibility, updated_at, track_count, playable_count, pending_count, review_count, unavailable_count';
+  'id, owner_id, title, description, source_provider, source_url, tags, visibility, updated_at, track_count, playable_count, pending_count, review_count, unavailable_count';
 
 type SummaryRow = {
   id: string;
@@ -44,6 +47,7 @@ type SummaryRow = {
   title: string;
   description: string | null;
   source_provider: string;
+  source_url: string | null;
   tags: string[];
   visibility: Visibility;
   updated_at: string;
@@ -61,6 +65,7 @@ function toSummary(r: SummaryRow): PlaylistSummary {
     title: r.title,
     description: r.description,
     sourceProvider: r.source_provider,
+    sourceUrl: r.source_url,
     tags: r.tags ?? [],
     visibility: r.visibility,
     updatedAt: r.updated_at,
@@ -194,6 +199,7 @@ export async function addTrack(user: CurrentUser, playlistId: string, input: { t
   });
   if (error?.code === '23505') throw new PlaylistError(`“${song.title}” by ${song.artist} is already in this playlist.`);
   if (error) throw new PlaylistError('Couldn’t add that song. Try again.');
+  if (!match) await queueMatching(playlistId);
   return { title: song.title as string, artist: song.artist as string, playable: Boolean(match) };
 }
 
@@ -202,4 +208,252 @@ export async function removeTrack(user: CurrentUser, playlistId: string, trackId
   // RLS only lets the playlist's owner delete its tracks.
   const { data } = await supabase.from('playlist_tracks').delete().eq('id', trackId).eq('playlist_id', playlistId).select('id');
   if (!data?.length) throw new PlaylistError('You can only change your own playlists.');
+}
+
+// ── Importing and matching ──────────────────────────────────────────────────────────────────────
+
+/** The game server's HTTP address (it also runs the matching worker). */
+const MATCHER_URL = GAME_SERVER_URL.replace(/^ws/, 'http');
+
+/** Tell the matching worker there's work (and wake a sleeping free instance). Best effort. */
+function wakeMatcher() {
+  after(async () => {
+    await fetch(`${MATCHER_URL}/poke`, { method: 'POST', signal: AbortSignal.timeout(3_000), cache: 'no-store' }).catch(() => undefined);
+  });
+}
+
+/** Queue background matching for a playlist's pending songs. */
+export async function queueMatching(playlistId: string) {
+  const admin = createAdminClient();
+  const { error } = await admin.rpc('enqueue_match_job', { p_playlist_id: playlistId });
+  if (error) console.error('enqueue_match_job', error.message);
+  wakeMatcher();
+}
+
+export interface ImportResult {
+  added: number;
+  playable: number;
+  pending: number;
+  /** Already in the playlist, or the same song twice. */
+  duplicates: number;
+  /** Over the playlist size limit. */
+  overLimit: number;
+}
+
+function chunk<T>(list: T[], size: number): T[][] {
+  return Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));
+}
+
+/**
+ * Add many songs at once. `trusted` rows come from a link this server read itself; rows from the
+ * browser (files, pasted lists) are untrusted: their ids, ISRCs and artwork are ignored, because
+ * song records are shared and those would steer matches for everyone.
+ */
+export async function importTracks(user: CurrentUser, playlistId: string, input: ImportRow[], trusted: boolean): Promise<ImportResult> {
+  await requireOwnedPlaylist(user, playlistId);
+  const admin = createAdminClient();
+  const { count } = await admin.from('playlist_tracks').select('id', { count: 'exact', head: true }).eq('playlist_id', playlistId);
+  const room = Math.max(0, MAX_TRACKS_PER_PLAYLIST - (count ?? 0));
+
+  // One row per song key, in order.
+  const byKey = new Map<string, ImportRow>();
+  let duplicates = 0;
+  for (const raw of input) {
+    const title = cleanText(raw.title, TEXT_LIMITS.title);
+    const artist = cleanText(raw.artist, TEXT_LIMITS.artist);
+    if (!title || !artist) continue;
+    const key = songKey(title, artist);
+    if (key.length < 3) continue;
+    if (byKey.has(key)) {
+      duplicates++;
+      continue;
+    }
+    const row: ImportRow = { title, artist, swappable: Boolean(raw.swappable) };
+    const album = cleanText(raw.album ?? '', TEXT_LIMITS.album);
+    if (album) row.album = album;
+    if (raw.durationMs && Number.isInteger(raw.durationMs) && raw.durationMs > 0 && raw.durationMs < 86_400_000) row.durationMs = raw.durationMs;
+    if (trusted) {
+      if (raw.isrc && /^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(raw.isrc)) row.isrc = raw.isrc;
+      if (raw.artworkUrl?.startsWith('https://')) row.artworkUrl = raw.artworkUrl;
+      if (raw.sourceId) row.sourceId = raw.sourceId;
+    }
+    byKey.set(key, row);
+  }
+  const all = [...byKey.entries()];
+  const entries = all.slice(0, room);
+  const overLimit = all.length - entries.length;
+  if (!entries.length) return { added: 0, playable: 0, pending: 0, duplicates, overLimit };
+
+  // Songs are shared: create the ones nobody has added before, then look all of them up.
+  const songIds = new Map<string, string>();
+  for (const part of chunk(entries, 50)) {
+    const { error } = await admin.from('songs').upsert(
+      part.map(([key, r]) => ({
+        norm_key: key,
+        title: r.title,
+        artist: r.artist,
+        album: r.album ?? null,
+        duration_ms: r.durationMs ?? null,
+        isrc: r.isrc ?? null,
+        artwork_url: r.artworkUrl ?? null,
+      })),
+      { onConflict: 'norm_key', ignoreDuplicates: true },
+    );
+    if (error) throw new PlaylistError('Couldn’t save those songs. Try again.');
+    const { data } = await admin.from('songs').select('id, norm_key').in('norm_key', part.map(([key]) => key));
+    for (const s of (data ?? []) as { id: string; norm_key: string }[]) songIds.set(s.norm_key, s.id);
+  }
+
+  // Which of them can already play?
+  const playable = new Set<string>();
+  for (const part of chunk([...songIds.values()], 100)) {
+    const { data } = await admin.from('audio_matches').select('song_id').eq('status', 'accepted').in('song_id', part);
+    for (const m of (data ?? []) as { song_id: string }[]) playable.add(m.song_id);
+  }
+
+  // Trusted links can bring their own match (an Apple Music album's tracks) and ids.
+  const matches: { song_id: string; [column: string]: unknown }[] = [];
+  const externalIds: Record<string, unknown>[] = [];
+  for (const [key, r] of entries) {
+    const songId = songIds.get(key);
+    if (!songId || !r.sourceId) continue;
+    if (r.sourceId.provider === 'itunes' && !playable.has(songId)) {
+      matches.push({
+        song_id: songId,
+        provider: 'itunes',
+        provider_track_id: r.sourceId.id,
+        storefront: r.sourceId.storefront ?? 'US',
+        status: 'accepted',
+        score: 1,
+        matched_title: r.title,
+        matched_artist: r.artist,
+        reason: 'Imported from an Apple Music album.',
+      });
+      playable.add(songId);
+    }
+    externalIds.push({ provider: r.sourceId.provider, external_id: r.sourceId.id, song_id: songId });
+  }
+  for (const part of chunk(matches, 100)) {
+    const { error } = await admin.from('audio_matches').upsert(part, { onConflict: 'song_id,provider,provider_track_id', ignoreDuplicates: true });
+    if (error) {
+      console.error('import matches', error.message);
+      for (const m of part) playable.delete(m.song_id);
+    }
+  }
+  for (const part of chunk(externalIds, 100)) {
+    await admin.from('song_external_ids').upsert(part, { onConflict: 'provider,external_id', ignoreDuplicates: true });
+  }
+
+  const { data: last } = await admin.from('playlist_tracks').select('position').eq('playlist_id', playlistId).order('position', { ascending: false }).limit(1).maybeSingle();
+  let position = (last?.position ?? -1) + 1;
+  let added = 0;
+  let addedPlayable = 0;
+  for (const part of chunk(entries, 200)) {
+    const rows = part.flatMap(([key, r]) => {
+      const songId = songIds.get(key);
+      if (!songId) return [];
+      const ready = playable.has(songId);
+      return [
+        {
+          playlist_id: playlistId,
+          song_id: songId,
+          position: position++,
+          status: ready ? 'playable' : 'pending',
+          status_reason: ready ? null : 'Waiting to be matched to an audio preview.',
+          swappable: Boolean(r.swappable) && !ready,
+        },
+      ];
+    });
+    const { data, error } = await admin.from('playlist_tracks').upsert(rows, { onConflict: 'playlist_id,song_id', ignoreDuplicates: true }).select('status');
+    if (error) throw new PlaylistError('Couldn’t add those songs. Try again.');
+    const inserted = (data ?? []) as { status: string }[];
+    added += inserted.length;
+    addedPlayable += inserted.filter((t) => t.status === 'playable').length;
+    duplicates += rows.length - inserted.length;
+  }
+
+  const pending = added - addedPlayable;
+  if (pending > 0) await queueMatching(playlistId);
+  return { added, playable: addedPlayable, pending, duplicates, overLimit };
+}
+
+/** A new playlist for an import, labelled with where it came from. */
+export async function createImportedPlaylist(
+  user: CurrentUser,
+  meta: { title: string; description?: string; provider: SourceProvider; sourceUrl?: string; artworkUrl?: string },
+): Promise<string> {
+  const id = await createPlaylist(user, { title: meta.title || 'Imported playlist', description: meta.description ?? '' });
+  const admin = createAdminClient();
+  await admin
+    .from('playlists')
+    .update({
+      source_provider: meta.provider,
+      source_url: meta.sourceUrl?.startsWith('https://') ? meta.sourceUrl.slice(0, 500) : null,
+      artwork_url: meta.artworkUrl?.startsWith('https://') ? meta.artworkUrl.slice(0, 500) : null,
+    })
+    .eq('id', id);
+  return id;
+}
+
+export interface MatchJob {
+  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+  lastError: string | null;
+  updatedAt: string;
+}
+
+/** The playlist's latest matching job, if any (only the owner can see it). */
+export async function getMatchJob(playlistId: string): Promise<MatchJob | null> {
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from('background_jobs')
+    .select('status, last_error, updated_at')
+    .eq('playlist_id', playlistId)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return data ? { status: data.status as MatchJob['status'], lastError: data.last_error as string | null, updatedAt: data.updated_at as string } : null;
+}
+
+/**
+ * The owner decides on an uncertain match. "Use it" makes the song playable everywhere it
+ * appears; "Not it" rules that preview out for this song.
+ */
+export async function reviewTrack(user: CurrentUser, playlistId: string, trackId: string, accept: boolean) {
+  await requireOwnedPlaylist(user, playlistId);
+  const admin = createAdminClient();
+  const { data: track } = await admin.from('playlist_tracks').select('id, song_id, status').eq('id', trackId).eq('playlist_id', playlistId).maybeSingle();
+  if (!track || track.status !== 'needs_review') throw new PlaylistError('That song no longer needs a decision.');
+  const { data: candidate } = await admin
+    .from('audio_matches')
+    .select('id')
+    .eq('song_id', track.song_id)
+    .eq('status', 'candidate')
+    .order('score', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (accept) {
+    if (candidate) {
+      const { error } = await admin.from('audio_matches').update({ status: 'accepted', reason: 'Confirmed by a playlist owner.' }).eq('id', candidate.id);
+      if (error && error.code !== '23505') throw new PlaylistError('Couldn’t save that. Try again.');
+    }
+    await admin.from('playlist_tracks').update({ status: 'playable', status_reason: null }).eq('song_id', track.song_id).neq('status', 'playable');
+    return;
+  }
+  if (candidate) await admin.from('audio_matches').update({ status: 'rejected', reason: 'Ruled out by a playlist owner.' }).eq('id', candidate.id);
+  await admin.from('playlist_tracks').update({ status: 'unavailable', status_reason: 'You said the closest preview was a different song.' }).eq('id', trackId);
+}
+
+/** Look again for songs that couldn't be matched (one, or all of them). */
+export async function retryTracks(user: CurrentUser, playlistId: string, trackId?: string) {
+  await requireOwnedPlaylist(user, playlistId);
+  const admin = createAdminClient();
+  let query = admin
+    .from('playlist_tracks')
+    .update({ status: 'pending', status_reason: 'Waiting to be matched to an audio preview.' })
+    .eq('playlist_id', playlistId)
+    .in('status', ['unavailable', 'failed']);
+  if (trackId) query = query.eq('id', trackId);
+  const { data } = await query.select('id');
+  if (data?.length) await queueMatching(playlistId);
+  return data?.length ?? 0;
 }

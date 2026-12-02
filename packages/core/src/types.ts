@@ -2,7 +2,7 @@
 // `ImportedTrack`s, so the rest of the app never cares where a playlist came from.
 
 /** Where a playlist's track list came from. */
-export const SOURCE_PROVIDERS = ['manual', 'csv', 'paste', 'deezer', 'youtube', 'builtin'] as const;
+export const SOURCE_PROVIDERS = ['manual', 'csv', 'paste', 'deezer', 'youtube', 'spotify', 'apple_music', 'builtin'] as const;
 export type SourceProvider = (typeof SOURCE_PROVIDERS)[number];
 
 /** Authorised sources of playable audio. Metadata providers are not audio providers. */

@@ -1,8 +1,16 @@
 'use client';
 import { TEXT_LIMITS } from '@gts/core';
-import { Trash2, X } from 'lucide-react';
+import { Check, RotateCcw, Trash2, X } from 'lucide-react';
 import { useActionState, useEffect, useRef, useState } from 'react';
-import { addTrackAction, createPlaylistAction, deletePlaylistAction, removeTrackAction, updatePlaylistAction } from '@/app/actions/playlists';
+import {
+  addTrackAction,
+  createPlaylistAction,
+  deletePlaylistAction,
+  removeTrackAction,
+  retryTracksAction,
+  reviewTrackAction,
+  updatePlaylistAction,
+} from '@/app/actions/playlists';
 import { EMPTY_FORM } from '@/lib/forms';
 import type { Visibility } from '@/lib/playlists';
 import { FormMessage } from './FormMessage';
@@ -109,6 +117,35 @@ export function RemoveTrackButton({ playlistId, trackId, title }: { playlistId: 
     <form action={removeTrackAction.bind(null, playlistId, trackId)}>
       <button type="submit" className="btn btn-ghost btn-sm px-2" aria-label={`Remove ${title}`} title="Remove from playlist">
         <X aria-hidden className="size-4" />
+      </button>
+    </form>
+  );
+}
+
+/** "Use it" / "Not it" for a song whose closest preview might be a different version. */
+export function ReviewButtons({ playlistId, trackId, title }: { playlistId: string; trackId: string; title: string }) {
+  return (
+    <div className="flex gap-1.5" role="group" aria-label={`Is the preview right for ${title}?`}>
+      <form action={reviewTrackAction.bind(null, playlistId, trackId, true)}>
+        <SubmitButton className="btn btn-secondary btn-sm" pendingText="Saving…">
+          <Check aria-hidden className="size-4" />
+          Use it
+        </SubmitButton>
+      </form>
+      <form action={reviewTrackAction.bind(null, playlistId, trackId, false)}>
+        <SubmitButton className="btn btn-ghost btn-sm" pendingText="Saving…">
+          Not it
+        </SubmitButton>
+      </form>
+    </div>
+  );
+}
+
+export function RetryTrackButton({ playlistId, trackId, title }: { playlistId: string; trackId: string; title: string }) {
+  return (
+    <form action={retryTracksAction.bind(null, playlistId, trackId)}>
+      <button type="submit" className="btn btn-ghost btn-sm px-2" aria-label={`Look again for ${title}`} title="Look again">
+        <RotateCcw aria-hidden className="size-4" />
       </button>
     </form>
   );

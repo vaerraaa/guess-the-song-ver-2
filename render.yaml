@@ -16,3 +16,6 @@ services:
         sync: false
       - key: ALLOWED_ORIGINS
         sync: false
+      # iTunes storefronts searched when matching imported songs, in order.
+      - key: MATCH_STOREFRONTS
+        value: US,IN

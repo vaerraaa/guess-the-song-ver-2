@@ -1,16 +1,28 @@
-import { Play } from 'lucide-react';
+import { ExternalLink, Play, RotateCcw } from 'lucide-react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
+import { retryTracksAction } from '@/app/actions/playlists';
+import { ImportPanel } from '@/components/ImportPanel';
+import { MatchProgress } from '@/components/MatchProgress';
 import { PageSkeleton } from '@/components/PageHeader';
 import { AvailabilityBar } from '@/components/PlaylistCard';
-import { AddTrackForm, DeletePlaylistButton, EditPlaylistForm, RemoveTrackButton } from '@/components/PlaylistForms';
+import { AddTrackForm, DeletePlaylistButton, EditPlaylistForm, RemoveTrackButton, RetryTrackButton, ReviewButtons } from '@/components/PlaylistForms';
 import { TrackStatusBadge } from '@/components/TrackStatusBadge';
 import { requireMember } from '@/lib/auth';
-import { getPlaylist } from '@/lib/playlists';
+import { getMatchJob, getPlaylist } from '@/lib/playlists';
 
 export const metadata: Metadata = { title: 'Playlist' };
+
+const SOURCE_LABEL: Record<string, string> = {
+  deezer: 'Deezer',
+  youtube: 'YouTube',
+  spotify: 'a Spotify export',
+  apple_music: 'Apple Music',
+  csv: 'a file',
+  paste: 'a pasted list',
+};
 
 async function PlaylistDetail({ params }: { params: PageProps<'/playlists/[id]'>['params'] }) {
   const { id } = await params;
@@ -19,7 +31,9 @@ async function PlaylistDetail({ params }: { params: PageProps<'/playlists/[id]'>
   if (!result) notFound();
   const { playlist, tracks } = result;
   const isOwner = playlist.ownerId === user.id;
-  const waiting = playlist.pendingCount > 0;
+  const job = isOwner && playlist.pendingCount > 0 ? await getMatchJob(playlist.id) : null;
+  const source = SOURCE_LABEL[playlist.sourceProvider];
+  const retryAll = retryTracksAction.bind(null, playlist.id, undefined);
 
   return (
     <div className="space-y-10">
@@ -31,6 +45,19 @@ async function PlaylistDetail({ params }: { params: PageProps<'/playlists/[id]'>
           <div className="max-w-2xl space-y-2">
             <h1 className="text-3xl font-extrabold sm:text-4xl">{playlist.title}</h1>
             {playlist.description ? <p className="text-haze">{playlist.description}</p> : null}
+            {source ? (
+              <p className="text-sm text-dim">
+                Imported from{' '}
+                {playlist.sourceUrl ? (
+                  <a href={playlist.sourceUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-haze underline-offset-2 hover:text-paper hover:underline">
+                    {source}
+                    <ExternalLink aria-hidden className="size-3" />
+                  </a>
+                ) : (
+                  source
+                )}
+              </p>
+            ) : null}
           </div>
           <Link href={`/play?playlist=${playlist.id}`} className={`btn btn-primary ${playlist.playableCount < 4 ? 'pointer-events-none opacity-50' : ''}`} aria-disabled={playlist.playableCount < 4}>
             <Play aria-hidden className="size-4 fill-current" />
@@ -47,10 +74,11 @@ async function PlaylistDetail({ params }: { params: PageProps<'/playlists/[id]'>
             {' '}of {playlist.trackCount} {playlist.trackCount === 1 ? 'song' : 'songs'}
           </p>
         </div>
-        {waiting ? (
-          <p className="max-w-2xl rounded-xl bg-violet/10 px-4 py-3 text-sm text-violet-soft">
-            Songs marked “Pending” are waiting to be matched to an authorised audio preview. Automatic matching is the next part being built; until
-            it’s live, pending songs can’t be played. Songs someone has already matched, like everything in the theme playlists, play straight away.
+        {isOwner ? <MatchProgress playlistId={playlist.id} total={playlist.trackCount} pending={playlist.pendingCount} queuedSince={job?.status === 'queued' ? job.updatedAt : null} /> : null}
+        {isOwner && playlist.reviewCount ? (
+          <p className="max-w-2xl rounded-xl bg-amber/10 px-4 py-3 text-sm text-amber">
+            {playlist.reviewCount === 1 ? 'One song has' : `${playlist.reviewCount} songs have`} a possible preview that might be a different version. Check the
+            songs marked “Needs review” below and choose <strong>Use it</strong> or <strong>Not it</strong>.
           </p>
         ) : null}
       </header>
@@ -58,32 +86,49 @@ async function PlaylistDetail({ params }: { params: PageProps<'/playlists/[id]'>
       {isOwner ? (
         <section aria-labelledby="add" className="panel space-y-4 p-5 sm:p-6">
           <h2 id="add" className="text-xl font-bold">
-            Add a song
+            Add songs
           </h2>
-          <AddTrackForm playlistId={playlist.id} />
+          <ImportPanel playlistId={playlist.id} tabs={['one', 'link', 'file', 'list']} extra={<AddTrackForm playlistId={playlist.id} />} />
         </section>
       ) : null}
 
       <section aria-labelledby="songs" className="space-y-3">
-        <h2 id="songs" className="text-xl font-bold">
-          Songs
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="songs" className="text-xl font-bold">
+            Songs
+          </h2>
+          {isOwner && playlist.unavailableCount ? (
+            <form action={retryAll}>
+              <button type="submit" className="btn btn-ghost btn-sm">
+                <RotateCcw aria-hidden className="size-4" />
+                Look again for unavailable songs
+              </button>
+            </form>
+          ) : null}
+        </div>
         {tracks.length ? (
           <ol className="panel divide-y divide-plum-line/70 overflow-hidden">
             {tracks.map((t, i) => (
-              <li key={t.id} className="flex items-center gap-3 px-4 py-3 sm:gap-4">
+              <li key={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:flex-nowrap sm:gap-4">
                 <span className="w-7 shrink-0 text-right text-sm text-dim tabular-nums">{i + 1}</span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-semibold">{t.song.title}</p>
                   <p className="truncate text-sm text-haze">{t.song.artist}</p>
+                  {isOwner && t.statusReason && (t.status === 'needs_review' || t.status === 'unavailable' || t.status === 'failed') ? (
+                    <p className="mt-0.5 text-sm text-dim">{t.statusReason}</p>
+                  ) : null}
                 </div>
-                <TrackStatusBadge status={t.status} reason={t.statusReason} />
-                {isOwner ? <RemoveTrackButton playlistId={playlist.id} trackId={t.id} title={t.song.title} /> : null}
+                <div className="ml-10 flex items-center gap-2 sm:ml-0">
+                  {isOwner && t.status === 'needs_review' ? <ReviewButtons playlistId={playlist.id} trackId={t.id} title={t.song.title} /> : null}
+                  {isOwner && (t.status === 'unavailable' || t.status === 'failed') ? <RetryTrackButton playlistId={playlist.id} trackId={t.id} title={t.song.title} /> : null}
+                  <TrackStatusBadge status={t.status} reason={t.statusReason} />
+                  {isOwner ? <RemoveTrackButton playlistId={playlist.id} trackId={t.id} title={t.song.title} /> : null}
+                </div>
               </li>
             ))}
           </ol>
         ) : (
-          <p className="panel border-dashed p-6 text-haze">{isOwner ? 'No songs yet. Add the first one above.' : 'This playlist is empty.'}</p>
+          <p className="panel border-dashed p-6 text-haze">{isOwner ? 'No songs yet. Add some above.' : 'This playlist is empty.'}</p>
         )}
       </section>
 

@@ -251,3 +251,55 @@ describe('game engine storage', () => {
     expect(after[GUEST]).toEqual(before[GUEST]); // guests get no stats
   });
 });
+
+describe('matching queue', () => {
+  async function asServer<T = Record<string, unknown>>(sql: string, params: unknown[] = []) {
+    return db.transaction(async (tx) => {
+      await tx.query(`set local role service_role`);
+      return tx.query<T>(sql, params);
+    });
+  }
+
+  it('queues one job per playlist, hands it to one worker, and only closes it when nothing is pending', async () => {
+    const pl = (await db.query<{ id: string }>(`insert into public.playlists (owner_id, title, source_provider) values ($1, 'Imported', 'spotify') returning id`, [ALICE])).rows[0]!.id;
+    const song = (await db.query<{ id: string }>(`insert into public.songs (norm_key, title, artist) values ('queue test|band', 'Queue test', 'Band') returning id`)).rows[0]!.id;
+    const track = (await db.query<{ id: string }>(`insert into public.playlist_tracks (playlist_id, song_id, swappable) values ($1, $2, true) returning id`, [pl, song])).rows[0]!.id;
+
+    await asServer(`select public.enqueue_match_job($1)`, [pl]);
+    await asServer(`select public.enqueue_match_job($1)`, [pl]); // no second job
+    const jobs = await db.query<{ id: string; total: number }>(`select id, total from public.background_jobs where playlist_id = $1`, [pl]);
+    expect(jobs.rows).toHaveLength(1);
+    expect(jobs.rows[0]!.total).toBe(1);
+
+    const claimed = await asServer<{ id: string; status: string; attempts: number }>(`select * from public.claim_match_job(60)`);
+    expect(claimed.rows[0]).toMatchObject({ id: jobs.rows[0]!.id, status: 'running', attempts: 1 });
+    expect((await asServer(`select * from public.claim_match_job(60)`)).rows.filter((r) => (r as { id: string }).id === jobs.rows[0]!.id)).toHaveLength(0); // locked
+
+    // A worker that died mid-track: its lock runs out, the job is claimed again and the track resets.
+    await db.query(`update public.playlist_tracks set status = 'searching' where id = $1`, [track]);
+    await db.query(`update public.background_jobs set locked_until = now() - interval '1 second' where id = $1`, [jobs.rows[0]!.id]);
+    const again = await asServer<{ attempts: number }>(`select * from public.claim_match_job(60)`);
+    expect(again.rows[0]!.attempts).toBe(2);
+    expect((await db.query<{ status: string }>(`select status from public.playlist_tracks where id = $1`, [track])).rows[0]!.status).toBe('pending');
+
+    expect((await asServer<{ f: boolean }>(`select public.finish_match_job($1) as f`, [jobs.rows[0]!.id])).rows[0]!.f).toBe(false);
+    await db.query(`update public.playlist_tracks set status = 'unavailable' where id = $1`, [track]);
+    expect((await asServer<{ f: boolean }>(`select public.finish_match_job($1) as f`, [jobs.rows[0]!.id])).rows[0]!.f).toBe(true);
+    expect((await db.query<{ status: string }>(`select status from public.background_jobs where id = $1`, [jobs.rows[0]!.id])).rows[0]!.status).toBe('done');
+
+    // The safety net queues a playlist whose pending songs have no job.
+    await db.query(`update public.playlist_tracks set status = 'pending', updated_at = now() - interval '5 minutes' where id = $1`, [track]);
+    await db.query(`alter table public.playlist_tracks disable trigger playlist_tracks_updated_at`);
+    await db.query(`update public.playlist_tracks set updated_at = now() - interval '5 minutes' where id = $1`, [track]);
+    await db.query(`alter table public.playlist_tracks enable trigger playlist_tracks_updated_at`);
+    expect((await asServer<{ n: number }>(`select public.enqueue_stale_matches() as n`)).rows[0]!.n).toBeGreaterThanOrEqual(1);
+    expect((await db.query(`select 1 from public.background_jobs where playlist_id = $1 and status = 'queued'`, [pl])).rows).toHaveLength(1);
+  });
+
+  it('keeps the queue functions away from users', async () => {
+    await fails(as(ALICE, `select * from public.claim_match_job(60)`));
+    await fails(as(ALICE, `select public.enqueue_stale_matches()`));
+    await fails(as('anon', `select public.enqueue_match_job(gen_random_uuid())`));
+    await fails(as(ALICE, `update public.playlist_tracks set swappable = false`));
+  });
+});
