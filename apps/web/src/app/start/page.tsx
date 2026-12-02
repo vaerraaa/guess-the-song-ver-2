@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { Suspense } from 'react';
 import { StartButton } from '@/components/JoinForms';
 import { Logo } from '@/components/Logo';
@@ -27,6 +28,12 @@ export default function StartPage(props: PageProps<'/start'>) {
           <p className="text-haze">
             No account needed. This browser gets its own player, and your nickname and playlists stay with it. Clearing this site’s data, or switching
             to another device, starts a new player.
+          </p>
+          <p className="text-sm text-haze">
+            Have an account?{' '}
+            <Link href="/signin" className="text-paper underline underline-offset-2">
+              Sign in
+            </Link>
           </p>
           {isSupabaseConfigured() ? (
             <div className="panel p-6">

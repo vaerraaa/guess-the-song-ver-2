@@ -22,8 +22,8 @@ Personal, non-commercial project. No AI features. Everything runs on free tiers.
 | 8. Hardening and testing | Planned |
 
 ### What works now
-- **No accounts or sign-in.** The first time a browser opens the site it quietly becomes a player with a random nickname (`player_12345`), which can be changed in Settings. Everyone can host, make playlists and play.
-- Your nickname, playlists and stats belong to that browser. Clearing the site's data, a private window or another device starts a new player, and playlists made elsewhere don't come along.
+- **Play without signing up.** The first time a browser opens the site it quietly becomes a player with a random nickname (`player_12345`), which can be changed in Settings. Everyone can host, make playlists and play. That player's nickname, playlists and stats belong to the browser: clearing the site's data, a private window or another device starts a new one.
+- **Optional accounts with a username and password, no email.** *Create account* turns the current player into an account, so its playlists and stats come along, and *Sign in* opens it on any device. The username is the player's nickname. Account holders can change their password in Settings, and signing out leaves the browser as a fresh unsaved player. There's no email, so a forgotten password can't be reset.
 - Dashboard with quick actions, your playlists and the theme playlists.
 - **15 built-in theme playlists** (Global Mix, Pop, Rock, Hip-Hop, Electronic, K-Pop, Latin, Country, Bollywood, Movie Songs and the 80s through 2020s). 298 of their 310 songs are pinned to an iTunes preview and are playable.
 - Your own playlists: create, rename, describe, choose who can see them, delete, add songs by title and artist, remove songs. Every track shows its status.
@@ -76,7 +76,7 @@ npm test            # core logic + database schema/security tests (no Supabase n
 2. Apply the database schema. Pick one of these:
    - **CLI:** run `npx supabase login`, then `npx supabase link --project-ref <your-ref>`, then `npx supabase db push`.
    - **Dashboard:** open the SQL Editor and run each file in `supabase/migrations/` in order.
-3. **Authentication → Sign In / Providers:** turn on **Allow anonymous sign-ins**. This is required: every player is an anonymous Supabase user, created by `apps/web/src/proxy.ts` on their browser's first visit. If Supabase refuses one (its limit on new anonymous users per IP, for example), the visitor lands on `/start`, which explains and retries. Email sign-up isn't used, so no email or redirect URL settings are needed.
+3. **Authentication → Sign In / Providers:** turn on **Allow anonymous sign-ins**. This is required: every player is an anonymous Supabase user, created by `apps/web/src/proxy.ts` on their browser's first visit. If Supabase refuses one (its limit on new anonymous users per IP, for example), the visitor lands on `/start`, which explains and retries. Accounts use a username and password, with no email: an account's Supabase email is a placeholder, `<user id>@players.invalid`, set through the admin API so nothing is ever sent (`.invalid` is a reserved domain that can't receive mail). So no email or redirect URL settings are needed, and *Confirm email* can stay on or off.
 4. Copy `apps/web/.env.example` to `apps/web/.env.local` and fill it in from **Project Settings → API Keys**.
 
 ### 2. Run it
@@ -130,7 +130,8 @@ The free quota is 10,000 units a day. An import uses 1 unit per 50 songs.
 
 ## Security model
 - **Row-level security is on for every table.** Clients can read only what they're allowed to see.
-- There are no passwords. Each browser holds the session of its own anonymous Supabase user, so a player's playlists and stats are only as durable as that browser's cookies. Link-preview bots and prefetches don't create players.
+- Each browser holds the session of its own anonymous Supabase user until it signs in, so an unsaved player's playlists and stats are only as durable as that browser's cookies. Link-preview bots and prefetches don't create players.
+- Accounts: passwords are checked and stored (bcrypt) by Supabase Auth; the app never stores them. Sign-in gives the same message for an unknown username and a wrong password, and sign-in, sign-up and password changes are rate-limited. Changing a password needs the current one.
 - Users write only their own profile fields, playlist details, track order and removals, and friendships.
 - Everything that decides a game or a match is written **only by server code** after permission checks: songs, audio matches, rooms, players, rounds, answers, results and stats. The browser can't change scores, statuses or room membership directly. `supabase/tests/schema.test.ts` checks this for each role.
 - **Games are decided on the game server.** Browsers send only "start" and "my answer is X":
