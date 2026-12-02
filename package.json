@@ -1,0 +1,27 @@
+{
+  "name": "guess-the-song",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Multiplayer Guess the Song: bring your playlist, challenge your friends.",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:web": "npm run dev -w web",
+    "dev:server": "npm run dev -w server",
+    "build": "npm run build -w web",
+    "test": "npm test -w @gts/core && npm test -w server && npm run test:db",
+    "lint": "npm run lint -w web",
+    "typecheck": "npm run typecheck -w @gts/core && npm run typecheck -w server && npm run typecheck -w web",
+    "test:db": "vitest run --root supabase"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "vitest": "^5.1.2"
+  }
+}

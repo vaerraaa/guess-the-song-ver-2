@@ -1,0 +1,253 @@
+// Runs every migration against an in-memory Postgres (PGlite) with a minimal stand-in for
+// Supabase's auth schema and roles, then checks the row-level security rules from each role's view.
+//   npm run test:db
+import { PGlite } from '@electric-sql/pglite';
+import { readFileSync, readdirSync } from 'node:fs';
+import { beforeAll, describe, expect, it } from 'vitest';
+
+const MIGRATIONS = new URL('../migrations/', import.meta.url);
+
+// Just enough of Supabase for the migrations to run: roles, auth.users, auth.uid()/jwt(), realtime publication.
+const SUPABASE_STUB = `
+  create role anon nologin;
+  create role authenticated nologin;
+  create role service_role nologin bypassrls;
+  create schema auth;
+  grant usage on schema auth to anon, authenticated, service_role;
+  create table auth.users (
+    id uuid primary key,
+    email text,
+    raw_user_meta_data jsonb default '{}'::jsonb,
+    is_anonymous boolean not null default false
+  );
+  create function auth.jwt() returns jsonb language sql stable as $$
+    select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb
+  $$;
+  create function auth.uid() returns uuid language sql stable as $$
+    select nullif(auth.jwt() ->> 'sub', '')::uuid
+  $$;
+  grant execute on function auth.jwt(), auth.uid() to anon, authenticated, service_role;
+  create publication supabase_realtime;
+`;
+
+const ALICE = '00000000-0000-0000-0000-00000000000a';
+const BOB = '00000000-0000-0000-0000-00000000000b';
+const GUEST = '00000000-0000-0000-0000-00000000000c';
+
+let db: PGlite;
+
+/** Run SQL as a role, the way PostgREST does: SET ROLE plus the JWT claims. */
+async function as<T = Record<string, unknown>>(who: 'anon' | typeof ALICE | typeof BOB | typeof GUEST, sql: string, params: unknown[] = []) {
+  const role = who === 'anon' ? 'anon' : 'authenticated';
+  const claims = who === 'anon' ? { role } : { sub: who, role, is_anonymous: who === GUEST };
+  return db.transaction(async (tx) => {
+    await tx.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify(claims)]);
+    await tx.query(`set local role ${role}`);
+    return tx.query<T>(sql, params);
+  });
+}
+
+async function fails(promise: Promise<unknown>) {
+  await expect(promise).rejects.toThrow();
+}
+
+beforeAll(async () => {
+  db = new PGlite();
+  await db.exec(SUPABASE_STUB);
+  for (const file of readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql')).sort()) {
+    await db.exec(readFileSync(new URL(file, MIGRATIONS), 'utf8'));
+  }
+  await db.query(`insert into auth.users (id, raw_user_meta_data) values ($1, '{"username":"alice"}'), ($2, '{"username":"Alice"}')`, [ALICE, BOB]);
+  await db.query(`insert into auth.users (id, is_anonymous) values ($1, true)`, [GUEST]);
+}, 60_000);
+
+describe('migrations', () => {
+  it('create profiles on sign-up without failing on a taken username', async () => {
+    const { rows } = await db.query<{ id: string; username: string; is_guest: boolean }>(`select id, username, is_guest from public.profiles order by id`);
+    expect(rows[0]).toMatchObject({ id: ALICE, username: 'alice', is_guest: false });
+    expect(rows[1]?.username).toMatch(/^Alice_\d{5}$/); // case-insensitive clash got a suffix
+    expect(rows[2]).toMatchObject({ is_guest: true });
+    expect(rows[2]?.username).toMatch(/^guest/);
+  });
+
+  it('seed 15 built-in public playlists with playable tracks', async () => {
+    const { rows } = await as<{ title: string; track_count: number; playable_count: number }>(
+      'anon',
+      `select title, track_count, playable_count from public.playlist_summaries where source_provider = 'builtin' order by title`,
+    );
+    expect(rows).toHaveLength(15);
+    const mix = rows.find((r) => r.title === 'Global Mix');
+    expect(mix?.track_count).toBe(310);
+    expect(mix?.playable_count).toBe(298);
+  });
+
+  it('let the server (service_role) write the tables users cannot', async () => {
+    // Supabase no longer grants this on its own; the admin client depends on the migration.
+    await db.transaction(async (tx) => {
+      await tx.query(`set local role service_role`);
+      const { rows } = await tx.query<{ id: string }>(
+        `insert into public.songs (norm_key, title, artist) values ('probe|probe', 'Probe', 'Probe') returning id`,
+      );
+      await tx.query(`select count(*) from public.game_rooms`);
+      await tx.query(`select count(*) from public.playlist_summaries`);
+      await tx.query(`delete from public.songs where id = $1`, [rows[0]!.id]);
+    });
+  });
+
+  it('mark a guest as a full account when they sign up', async () => {
+    const extra = '00000000-0000-0000-0000-0000000000ee';
+    await db.query(`insert into auth.users (id, is_anonymous) values ($1, true)`, [extra]);
+    await db.query(`update auth.users set is_anonymous = false where id = $1`, [extra]);
+    const { rows } = await db.query<{ is_guest: boolean }>(`select is_guest from public.profiles where id = $1`, [extra]);
+    expect(rows[0]?.is_guest).toBe(false);
+  });
+});
+
+describe('row-level security', () => {
+  let alicePlaylist = '';
+
+  it('lets members create and manage their own playlists', async () => {
+    const { rows } = await as<{ id: string }>(ALICE, `insert into public.playlists (owner_id, title) values ($1, 'Road trip') returning id`, [ALICE]);
+    alicePlaylist = rows[0]!.id;
+    await as(ALICE, `update public.playlists set title = 'Road trip 2' where id = $1`, [alicePlaylist]);
+    const check = await db.query<{ title: string }>(`select title from public.playlists where id = $1`, [alicePlaylist]);
+    expect(check.rows[0]?.title).toBe('Road trip 2');
+  });
+
+  it('stops users creating playlists for someone else, or as built-in', async () => {
+    await fails(as(BOB, `insert into public.playlists (owner_id, title) values ($1, 'Fake') returning id`, [ALICE]));
+    await fails(as(ALICE, `insert into public.playlists (owner_id, title, source_provider) values ($1, 'X', 'builtin')`, [ALICE]));
+  });
+
+  it('stops guests owning playlists', async () => {
+    await fails(as(GUEST, `insert into public.playlists (owner_id, title) values ($1, 'Guest list')`, [GUEST]));
+  });
+
+  it('hides private playlists from other users and visitors', async () => {
+    expect((await as(BOB, `select id from public.playlists where id = $1`, [alicePlaylist])).rows).toHaveLength(0);
+    expect((await as('anon', `select id from public.playlists where id = $1`, [alicePlaylist])).rows).toHaveLength(0);
+    const bobUpdate = await as(BOB, `update public.playlists set title = 'Hacked' where id = $1 returning id`, [alicePlaylist]);
+    expect(bobUpdate.rows).toHaveLength(0);
+    const bobDelete = await as(BOB, `delete from public.playlists where id = $1 returning id`, [alicePlaylist]);
+    expect(bobDelete.rows).toHaveLength(0);
+  });
+
+  it('shows unlisted playlists to anyone with the id', async () => {
+    await as(ALICE, `update public.playlists set visibility = 'unlisted' where id = $1`, [alicePlaylist]);
+    expect((await as(BOB, `select id from public.playlists where id = $1`, [alicePlaylist])).rows).toHaveLength(1);
+  });
+
+  it('keeps songs, matches and track statuses server-only', async () => {
+    await fails(as(ALICE, `insert into public.songs (norm_key, title, artist) values ('x|y', 'X', 'Y')`));
+    await fails(as(ALICE, `insert into public.audio_matches (song_id, provider, provider_track_id) select id, 'itunes', '1' from public.songs limit 1`));
+    await fails(as(ALICE, `insert into public.playlist_tracks (playlist_id, song_id) select $1, id from public.songs limit 1`, [alicePlaylist]));
+    // The service role adds a track; the owner may reorder it but not mark it playable.
+    await db.query(`insert into public.playlist_tracks (playlist_id, song_id) select $1, id from public.songs limit 1`, [alicePlaylist]);
+    await as(ALICE, `update public.playlist_tracks set position = 5 where playlist_id = $1`, [alicePlaylist]);
+    await fails(as(ALICE, `update public.playlist_tracks set status = 'playable' where playlist_id = $1`, [alicePlaylist]));
+  });
+
+  it('stops anyone editing stats or another user’s profile', async () => {
+    await fails(as(ALICE, `insert into public.player_stats (user_id, games_won) values ($1, 999)`, [ALICE]));
+    await fails(as(ALICE, `update public.player_stats set games_won = 999`));
+    await fails(as(ALICE, `update public.profiles set is_guest = true where id = $1`, [ALICE]));
+    const other = await as(ALICE, `update public.profiles set username = 'pwned' where id = $1 returning id`, [BOB]);
+    expect(other.rows).toHaveLength(0);
+    await as(ALICE, `update public.profiles set username = 'alice_2' where id = $1`, [ALICE]);
+  });
+
+  it('shows rooms and players only to people in the room, and keeps room writes server-only', async () => {
+    const { rows } = await db.query<{ id: string }>(
+      `insert into public.game_rooms (code, host_user_id, settings) values ('ABCDE', $1, '{}') returning id`,
+      [ALICE],
+    );
+    const room = rows[0]!.id;
+    await db.query(`insert into public.game_players (room_id, user_id, display_name) values ($1, $2, 'alice')`, [room, ALICE]);
+    expect((await as(ALICE, `select id from public.game_players where room_id = $1`, [room])).rows).toHaveLength(1);
+    expect((await as(BOB, `select id from public.game_players where room_id = $1`, [room])).rows).toHaveLength(0);
+    expect((await as(BOB, `select id from public.game_rooms where id = $1`, [room])).rows).toHaveLength(0);
+    await fails(as(BOB, `insert into public.game_players (room_id, user_id, display_name) values ($1, $2, 'bob')`, [room, BOB]));
+    await fails(as(ALICE, `update public.game_rooms set phase = 'finished' where id = $1`, [room]));
+  });
+
+  it('allows only one open room per code', async () => {
+    await fails(db.query(`insert into public.game_rooms (code, host_user_id, settings) values ('ABCDE', $1, '{}')`, [BOB]));
+    await db.query(`update public.game_rooms set phase = 'closed' where code = 'ABCDE'`);
+    await db.query(`insert into public.game_rooms (code, host_user_id, settings) values ('ABCDE', $1, '{}')`, [BOB]);
+  });
+
+  it('lets users send and accept friend requests, but not accept their own', async () => {
+    await as(ALICE, `insert into public.friendships (requester_id, addressee_id) values ($1, $2)`, [ALICE, BOB]);
+    const self = await as(ALICE, `update public.friendships set status = 'accepted' where requester_id = $1 returning status`, [ALICE]);
+    expect(self.rows).toHaveLength(0);
+    const accepted = await as(BOB, `update public.friendships set status = 'accepted' where requester_id = $1 returning status`, [ALICE]);
+    expect(accepted.rows).toHaveLength(1);
+    await fails(as(GUEST, `insert into public.friendships (requester_id, addressee_id) values ($1, $2)`, [GUEST, ALICE]));
+  });
+
+  it('serves the public leaderboard without guests', async () => {
+    await db.query(`insert into public.player_stats (user_id, games_played, games_won, answers, correct_answers, total_correct_ms) values ($1, 4, 1, 40, 30, 90000), ($2, 1, 1, 10, 10, 10000)`, [ALICE, GUEST]);
+    const { rows } = await as<{ username: string; win_pct: string; accuracy_pct: string; avg_response_ms: number }>('anon', `select username, win_pct, accuracy_pct, avg_response_ms from public.leaderboard`);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ username: 'alice_2', avg_response_ms: 3000 });
+    expect(Number(rows[0]?.win_pct)).toBe(25);
+    expect(Number(rows[0]?.accuracy_pct)).toBe(75);
+  });
+});
+
+describe('game engine storage', () => {
+  it('keeps live game snapshots (which hold the answers) away from every user role', async () => {
+    await fails(as(ALICE, `select * from public.game_snapshots`));
+    await fails(as('anon', `select * from public.game_snapshots`));
+    await fails(as(ALICE, `insert into public.game_snapshots (room_id, state) values (gen_random_uuid(), '{}')`));
+  });
+
+  it('only lets the server record stats, and adds each game on top of the totals', async () => {
+    await fails(as(ALICE, `select public.record_game_stats(gen_random_uuid())`));
+    // Earlier tests may have written stats rows already: compare before and after.
+    const statsOf = async () => {
+      const { rows } = await db.query<{ user_id: string; games_played: number; games_won: number; total_points: string; best_score: number }>(
+        `select user_id, games_played, games_won, total_points, best_score from public.player_stats`,
+      );
+      return Object.fromEntries(rows.map(({ user_id, total_points, ...r }) => [user_id, { ...r, total_points: Number(total_points) }]));
+    };
+    const before = await statsOf();
+
+    const room = await db.query<{ id: string }>(
+      `insert into public.game_rooms (code, host_user_id, settings) values ('STATS', $1, '{}') returning id`,
+      [ALICE],
+    );
+    const roomId = room.rows[0]!.id;
+    const players = await db.query<{ id: string; user_id: string }>(
+      `insert into public.game_players (room_id, user_id, display_name) values ($1, $2, 'Alice'), ($1, $3, 'Guest') returning id, user_id`,
+      [roomId, ALICE, GUEST],
+    );
+    const pid = (u: string) => players.rows.find((p) => p.user_id === u)!.id;
+
+    for (const [score, won] of [
+      [500, true],
+      [300, false],
+    ] as const) {
+      const game = await db.query<{ id: string }>(`insert into public.games (room_id, mode, settings) values ($1, 'classic', '{}') returning id`, [roomId]);
+      const gameId = game.rows[0]!.id;
+      await db.query(
+        `insert into public.game_results (game_id, player_id, user_id, display_name, final_score, rank, won, correct_answers, answers, best_streak)
+         values ($1, $2, $3, 'Alice', $5, 1, $6, 4, 5, 3), ($1, $4, $7, 'Guest', 100, 2, false, 1, 5, 1)`,
+        [gameId, pid(ALICE), ALICE, pid(GUEST), score, won, GUEST],
+      );
+      await db.transaction(async (tx) => {
+        await tx.query(`set local role service_role`);
+        await tx.query(`select public.record_game_stats($1)`, [gameId]);
+      });
+    }
+
+    const after = await statsOf();
+    expect(after[ALICE]).toEqual({
+      games_played: (before[ALICE]?.games_played ?? 0) + 2,
+      games_won: (before[ALICE]?.games_won ?? 0) + 1,
+      total_points: (before[ALICE]?.total_points ?? 0) + 800,
+      best_score: Math.max(before[ALICE]?.best_score ?? 0, 500),
+    });
+    expect(after[GUEST]).toEqual(before[GUEST]); // guests get no stats
+  });
+});

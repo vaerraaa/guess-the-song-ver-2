@@ -1,0 +1,18 @@
+# Render Blueprint for the game server (apps/server). Free plan. See apps/server/README.md.
+services:
+  - type: web
+    name: guess-the-song-game
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev --workspace server
+    startCommand: node apps/server/src/index.ts
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
