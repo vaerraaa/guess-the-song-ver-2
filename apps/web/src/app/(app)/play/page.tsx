@@ -5,14 +5,14 @@ import { createRoomAction } from '@/app/actions/rooms';
 import { GameSettingsForm } from '@/components/GameSettingsForm';
 import { PageHeader, PageSkeleton } from '@/components/PageHeader';
 import { SetupNotice } from '@/components/SetupNotice';
-import { requireMember } from '@/lib/auth';
+import { requireUser } from '@/lib/auth';
 import { isSupabaseConfigured } from '@/lib/env';
 import { playlistOptions } from '@/lib/playlistOptions';
 
 export const metadata: Metadata = { title: 'New game' };
 
 async function CreateGame({ searchParams }: { searchParams: PageProps<'/play'>['searchParams'] }) {
-  const [{ playlist }, user] = await Promise.all([searchParams, requireMember('/play')]);
+  const [{ playlist }, user] = await Promise.all([searchParams, requireUser('/play')]);
   const options = await playlistOptions(user);
   return (
     <div className="panel p-5 sm:p-8">

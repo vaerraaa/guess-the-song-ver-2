@@ -3,12 +3,12 @@ import { Suspense } from 'react';
 import { ImportPanel } from '@/components/ImportPanel';
 import { PageHeader } from '@/components/PageHeader';
 import { NewPlaylistForm } from '@/components/PlaylistForms';
-import { requireMember } from '@/lib/auth';
+import { requireUser } from '@/lib/auth';
 
 export const metadata: Metadata = { title: 'New playlist' };
 
 async function Gate() {
-  await requireMember('/playlists/new');
+  await requireUser('/playlists/new');
   return <ImportPanel playlistId={null} tabs={['link', 'file', 'list', 'empty']} extra={<NewPlaylistForm />} />;
 }
 

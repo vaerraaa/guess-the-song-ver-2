@@ -72,7 +72,6 @@ function uniqueName(wanted: string, taken: string[]): string {
 }
 
 export async function createRoom(user: CurrentUser, input: { playlistId: string; settings: unknown }): Promise<string> {
-  if (user.isGuest) throw new RoomError('Create a free account to host games.');
   const settings = normalizeRoomSettings(input.settings);
   const playlist = await checkPlaylist(input.playlistId, settings);
   const admin = createAdminClient();
@@ -150,10 +149,9 @@ export async function leaveRoom(user: CurrentUser, code: string): Promise<void> 
   // The host left: hand the room to whoever joined first, or close it if nobody is left.
   const { data: next } = await admin
     .from('game_players')
-    .select('user_id, profiles!inner(is_guest)')
+    .select('user_id')
     .eq('room_id', room.id)
     .eq('status', 'active')
-    .eq('profiles.is_guest', false)
     .order('joined_at')
     .limit(1)
     .maybeSingle();

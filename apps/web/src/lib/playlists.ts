@@ -130,7 +130,6 @@ async function requireOwnedPlaylist(user: CurrentUser, playlistId: string) {
 }
 
 export async function createPlaylist(user: CurrentUser, input: { title: string; description: string }): Promise<string> {
-  if (user.isGuest) throw new PlaylistError('Create a free account to make playlists.');
   const supabase = await createClient();
   const { count } = await supabase.from('playlists').select('id', { count: 'exact', head: true }).eq('owner_id', user.id);
   if ((count ?? 0) >= MAX_PLAYLISTS_PER_USER) throw new PlaylistError(`You can have up to ${MAX_PLAYLISTS_PER_USER} playlists. Delete one to make room.`);
@@ -395,23 +394,36 @@ export async function createImportedPlaylist(
   return id;
 }
 
-export interface MatchJob {
-  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
-  lastError: string | null;
-  updatedAt: string;
-}
+/**
+ * How matching is going while a playlist has songs waiting. The game server runs the matching
+ * worker, so this asks it directly; it measures time on its own clock, because the computer
+ * running the website can disagree with the database's clock by a minute or more.
+ * - `working`: the worker is on it, or has just been asked to start.
+ * - `offline`: the game server doesn't answer. `local` says whether it's this computer's own.
+ * - `off`: the game server answers but was started with MATCHING=off.
+ * - `slow`: Apple asked the worker to wait, or it hasn't finished a song for a while.
+ */
+export type MatchState = { phase: 'working' } | { phase: 'offline'; local: boolean } | { phase: 'off' } | { phase: 'slow' };
 
-/** The playlist's latest matching job, if any (only the owner can see it). */
-export async function getMatchJob(playlistId: string): Promise<MatchJob | null> {
-  const supabase = await createClient();
-  const { data } = await supabase
-    .from('background_jobs')
-    .select('status, last_error, updated_at')
-    .eq('playlist_id', playlistId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return data ? { status: data.status as MatchJob['status'], lastError: data.last_error as string | null, updatedAt: data.updated_at as string } : null;
+/** A batch of 5 songs, a few needing a second search, takes well under this. */
+const SLOW_AFTER_SEC = 90;
+
+export async function getMatchState(): Promise<MatchState> {
+  let health: { matching?: string; matchingQuietSec?: number; matchingPausedSec?: number };
+  try {
+    const res = await fetch(`${MATCHER_URL}/health`, { signal: AbortSignal.timeout(2_500), cache: 'no-store' });
+    if (!res.ok) throw new Error(`health answered ${res.status}`);
+    health = (await res.json()) as typeof health;
+  } catch {
+    return { phase: 'offline', local: /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(MATCHER_URL) };
+  }
+  if (health.matching === 'off') return { phase: 'off' };
+  if ((health.matchingPausedSec ?? 0) > 0) return { phase: 'slow' };
+  if (health.matching === 'busy') return (health.matchingQuietSec ?? 0) > SLOW_AFTER_SEC ? { phase: 'slow' } : { phase: 'working' };
+  // Up but idle while songs wait: nudge the worker. A job queued during an outage, or songs left
+  // without one, get picked up (its sweep requeues stray songs within a minute).
+  wakeMatcher();
+  return { phase: 'working' };
 }
 
 /**

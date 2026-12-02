@@ -61,7 +61,7 @@ export function useGameConnection(code: string) {
       const token = data.session?.access_token;
       if (!token) {
         setStatus('failed');
-        setError({ code: 'unauthorized', message: 'Sign in again to play.', id: ++errorId });
+        setError({ code: 'unauthorized', message: 'Your session ended. Reload the page to play.', id: ++errorId });
         return;
       }
       const ws = new WebSocket(`${GAME_SERVER_URL}/ws`);

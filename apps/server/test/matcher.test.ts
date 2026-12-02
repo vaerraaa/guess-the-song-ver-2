@@ -75,4 +75,17 @@ describe('RateLimiter', () => {
     await limiter.take();
     expect(Date.now() - quick).toBeLessThan(50);
   });
+
+  it('reports how long a pause has left, and only for real pauses', () => {
+    let t = 0;
+    const limiter = new RateLimiter(20, () => t);
+    void limiter.take();
+    void limiter.take(); // the normal 3 s gap is not a pause
+    expect(limiter.pausedForMs).toBe(0);
+    limiter.pause(60_000);
+    t = 15_000;
+    expect(limiter.pausedForMs).toBe(45_000);
+    t = 61_000;
+    expect(limiter.pausedForMs).toBe(0);
+  });
 });

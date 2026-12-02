@@ -13,7 +13,7 @@ Personal, non-commercial project. No AI features. Everything runs on free tiers.
 | Phase | State |
 |---|---|
 | 1. Audit and plan | Done: [docs/PLAN.md](docs/PLAN.md) |
-| 2. Foundation: accounts, dashboard, playlists, rooms and lobby | Done |
+| 2. Foundation: players, dashboard, playlists, rooms and lobby | Done |
 | 3. Live game engine and multiplayer rounds | Done |
 | 4. Playlist import (links, exported files, pasted lists) | **Done** (this release) |
 | 5. Automatic audio matching in the background | **Done** (this release) |
@@ -22,7 +22,8 @@ Personal, non-commercial project. No AI features. Everything runs on free tiers.
 | 8. Hardening and testing | Planned |
 
 ### What works now
-- Sign up, sign in and sign out with email and password. Guests can join a friend's room without an account, then upgrade to a full account and keep their identity.
+- **No accounts or sign-in.** The first time a browser opens the site it quietly becomes a player with a random nickname (`player_12345`), which can be changed in Settings. Everyone can host, make playlists and play.
+- Your nickname, playlists and stats belong to that browser. Clearing the site's data, a private window or another device starts a new player, and playlists made elsewhere don't come along.
 - Dashboard with quick actions, your playlists and the theme playlists.
 - **15 built-in theme playlists** (Global Mix, Pop, Rock, Hip-Hop, Electronic, K-Pop, Latin, Country, Bollywood, Movie Songs and the 80s through 2020s). 298 of their 310 songs are pinned to an iTunes preview and are playable.
 - Your own playlists: create, rename, describe, choose who can see them, delete, add songs by title and artist, remove songs. Every track shows its status.
@@ -38,7 +39,7 @@ Personal, non-commercial project. No AI features. Everything runs on free tiers.
   - The host can start another game with the same group.
   - Refreshing the page, losing the connection or restarting the game server doesn't lose the game. Players reconnect to the same round with their answers and scores.
   - Friends can join a game that's already running and play from the next round.
-  - Results are saved, and account holders build up lifetime stats (Phase 7 shows them).
+  - Results are saved, and every player builds up lifetime stats in their browser (Phase 7 shows them).
 
 ### Not yet
 - The Race, Elimination and Team modes (Phase 6), and profiles and leaderboards (Phase 7).
@@ -49,8 +50,8 @@ Personal, non-commercial project. No AI features. Everything runs on free tiers.
 ```
 apps/web          Next.js 16 app (App Router, Cache Components), TypeScript, Tailwind 4, Lucide
 apps/server       game server: authoritative rooms over WebSockets (Node, runs TypeScript directly)
-  src/app         pages, server actions (actions/), auth callback (auth/confirm)
-  src/lib         server-only logic: auth, rooms, playlists, Supabase clients
+  src/app         pages and server actions (actions/)
+  src/lib         server-only logic: current player, rooms, playlists, Supabase clients
   src/components  UI (game/ holds the live game screen and its connection)
 packages/core     shared, pure game logic with tests: scoring, questions, answer checking,
                   text normalisation, room settings, track-list parsing
@@ -75,11 +76,8 @@ npm test            # core logic + database schema/security tests (no Supabase n
 2. Apply the database schema. Pick one of these:
    - **CLI:** run `npx supabase login`, then `npx supabase link --project-ref <your-ref>`, then `npx supabase db push`.
    - **Dashboard:** open the SQL Editor and run each file in `supabase/migrations/` in order.
-3. **Authentication → Sign In / Providers:**
-   - Turn on **Allow anonymous sign-ins** so friends can join as guests.
-   - Optional: turn off **Confirm email**. Supabase's built-in email sender is limited to a few emails an hour on the free plan, which is fine for a few friends. With confirmation off, sign-up logs you straight in.
-4. **Authentication → URL Configuration:** set the Site URL (`http://localhost:3000` while developing) and add `http://localhost:3000/auth/confirm` plus your production `/auth/confirm` URL to the Redirect URLs.
-5. Copy `apps/web/.env.example` to `apps/web/.env.local` and fill it in from **Project Settings → API Keys**.
+3. **Authentication → Sign In / Providers:** turn on **Allow anonymous sign-ins**. This is required: every player is an anonymous Supabase user, created by `apps/web/src/proxy.ts` on their browser's first visit. If Supabase refuses one (its limit on new anonymous users per IP, for example), the visitor lands on `/start`, which explains and retries. Email sign-up isn't used, so no email or redirect URL settings are needed.
+4. Copy `apps/web/.env.example` to `apps/web/.env.local` and fill it in from **Project Settings → API Keys**.
 
 ### 2. Run it
 
@@ -89,9 +87,9 @@ npm run dev         # web app on http://localhost:3000 + game server on http://l
 
 The game server reads the same `apps/web/.env.local`, so there's nothing more to set up locally. See [apps/server/README.md](apps/server/README.md) for how it works and how to deploy it.
 
-Without Supabase keys, the public pages still render and account pages explain what's missing.
+Without Supabase keys, the public pages still render and the other pages explain what's missing.
 
-To try a room with several players on one computer, open each extra player at a different address: `http://127.0.0.1:3000`, `http://p2.localhost:3000`, `http://p3.localhost:3000` and so on. The browser keeps separate cookies for each address, so each one signs in as a different player.
+To try a room with several players on one computer, open each extra player at a different address: `http://127.0.0.1:3000`, `http://p2.localhost:3000`, `http://p3.localhost:3000` and so on. The browser keeps separate cookies for each address, so each one becomes a different player.
 
 ### Checks
 
@@ -120,7 +118,7 @@ An import holds up to 500 songs. Files and pasted lists are read in the browser 
 2. Reuse a match for the same recording (same ISRC).
 3. Search Apple's catalogue (the `US` store, then `IN`) and score the results with plain string similarity. Remixes, live and karaoke versions score lower unless you asked for one.
 
-It handles about 15 songs a minute, because the iTunes API allows roughly 20 calls a minute.
+It handles about 17 songs a minute: the iTunes API allows roughly 20 calls a minute, and a song not found in the first store costs a second call. Matching runs only while the game server is running (`npm run dev` starts it with the website). If it stops, the playlist page says that matching has paused, and matching picks up where it left off once the server is back. You don't have to wait for the whole playlist: as soon as enough songs are ready the page offers **Host now**, and songs that finish later join your next game.
 
 ### YouTube API key (optional, free)
 1. In [Google Cloud Console](https://console.cloud.google.com/), create a project.
@@ -132,13 +130,14 @@ The free quota is 10,000 units a day. An import uses 1 unit per 50 songs.
 
 ## Security model
 - **Row-level security is on for every table.** Clients can read only what they're allowed to see.
+- There are no passwords. Each browser holds the session of its own anonymous Supabase user, so a player's playlists and stats are only as durable as that browser's cookies. Link-preview bots and prefetches don't create players.
 - Users write only their own profile fields, playlist details, track order and removals, and friendships.
 - Everything that decides a game or a match is written **only by server code** after permission checks: songs, audio matches, rooms, players, rounds, answers, results and stats. The browser can't change scores, statuses or room membership directly. `supabase/tests/schema.test.ts` checks this for each role.
 - **Games are decided on the game server.** Browsers send only "start" and "my answer is X":
   - The server timestamps answers, checks them (typed answers included) and scores them.
   - A player never receives the right answer or the song's title before the reveal.
   - Live game state, including upcoming songs, sits in `game_snapshots`, which no user role can read. Rounds and answers reach the readable tables only after each reveal.
-- The game server accepts connections only from the allowed web origins. The sign-in token travels in the first message, not the URL, and is verified against Supabase. Messages are size- and rate-limited.
+- The game server accepts connections only from the allowed web origins. The player's session token travels in the first message, not the URL, and is verified against Supabase. Messages are size- and rate-limited.
 - The secret key is server-only. The `server-only` import makes it a build error to bundle it for the browser.
 - Server actions validate all input. `packages/core` `normalizeRoomSettings` clamps every room setting, and actions are rate-limited.
 

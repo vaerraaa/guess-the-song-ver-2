@@ -22,7 +22,7 @@ import { allow } from '@/lib/rateLimit';
 
 async function member(next: string) {
   const user = await getCurrentUser();
-  if (!user || user.isGuest) redirect(`/login?next=${encodeURIComponent(next)}`);
+  if (!user) redirect(`/start?next=${encodeURIComponent(next)}`);
   return user;
 }
 

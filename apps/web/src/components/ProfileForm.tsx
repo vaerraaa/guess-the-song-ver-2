@@ -16,7 +16,7 @@ export function ProfileForm({ username, avatarColor }: { username: string; avata
         <Avatar name={name || '?'} color={color} size={64} />
         <div className="field flex-1">
           <label htmlFor="username" className="field-label">
-            Username
+            Nickname
           </label>
           <input
             id="username"

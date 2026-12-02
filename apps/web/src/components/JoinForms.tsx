@@ -1,7 +1,7 @@
 'use client';
 import { TEXT_LIMITS } from '@gts/core';
 import { useActionState } from 'react';
-import { continueAsGuest } from '@/app/actions/auth';
+import { startSession } from '@/app/actions/auth';
 import { joinRoomAction } from '@/app/actions/rooms';
 import { EMPTY_FORM } from '@/lib/forms';
 import { FormMessage } from './FormMessage';
@@ -35,12 +35,13 @@ export function JoinRoomForm({ code, defaultName }: { code: string; defaultName:
   );
 }
 
-export function GuestButton({ next }: { next: string }) {
-  const [state, action] = useActionState(continueAsGuest.bind(null, next), EMPTY_FORM);
+/** Start this browser's player, then go on to `next`. */
+export function StartButton({ next }: { next: string }) {
+  const [state, action] = useActionState(startSession.bind(null, next), EMPTY_FORM);
   return (
     <form action={action} className="space-y-3">
       <SubmitButton pendingText="Starting…" className="btn btn-primary w-full">
-        Play as a guest
+        Start playing
       </SubmitButton>
       <FormMessage state={state} />
     </form>

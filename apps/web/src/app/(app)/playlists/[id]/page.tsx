@@ -1,3 +1,4 @@
+import { DEFAULT_ROOM_SETTINGS, minimumTracksFor } from '@gts/core';
 import { ExternalLink, Play, RotateCcw } from 'lucide-react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -10,8 +11,8 @@ import { PageSkeleton } from '@/components/PageHeader';
 import { AvailabilityBar } from '@/components/PlaylistCard';
 import { AddTrackForm, DeletePlaylistButton, EditPlaylistForm, RemoveTrackButton, RetryTrackButton, ReviewButtons } from '@/components/PlaylistForms';
 import { TrackStatusBadge } from '@/components/TrackStatusBadge';
-import { requireMember } from '@/lib/auth';
-import { getMatchJob, getPlaylist } from '@/lib/playlists';
+import { requireUser } from '@/lib/auth';
+import { getMatchState, getPlaylist } from '@/lib/playlists';
 
 export const metadata: Metadata = { title: 'Playlist' };
 
@@ -26,12 +27,13 @@ const SOURCE_LABEL: Record<string, string> = {
 
 async function PlaylistDetail({ params }: { params: PageProps<'/playlists/[id]'>['params'] }) {
   const { id } = await params;
-  const user = await requireMember(`/playlists/${id}`);
+  const user = await requireUser(`/playlists/${id}`);
   const result = await getPlaylist(id);
   if (!result) notFound();
   const { playlist, tracks } = result;
   const isOwner = playlist.ownerId === user.id;
-  const job = isOwner && playlist.pendingCount > 0 ? await getMatchJob(playlist.id) : null;
+  const matchState = isOwner && playlist.pendingCount > 0 ? await getMatchState() : null;
+  const minimum = minimumTracksFor(DEFAULT_ROOM_SETTINGS);
   const source = SOURCE_LABEL[playlist.sourceProvider];
   const retryAll = retryTracksAction.bind(null, playlist.id, undefined);
 
@@ -49,7 +51,12 @@ async function PlaylistDetail({ params }: { params: PageProps<'/playlists/[id]'>
               <p className="text-sm text-dim">
                 Imported from{' '}
                 {playlist.sourceUrl ? (
-                  <a href={playlist.sourceUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-haze underline-offset-2 hover:text-paper hover:underline">
+                  <a
+                    href={playlist.sourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-haze underline-offset-2 hover:text-paper hover:underline"
+                  >
                     {source}
                     <ExternalLink aria-hidden className="size-3" />
                   </a>
@@ -59,7 +66,11 @@ async function PlaylistDetail({ params }: { params: PageProps<'/playlists/[id]'>
               </p>
             ) : null}
           </div>
-          <Link href={`/play?playlist=${playlist.id}`} className={`btn btn-primary ${playlist.playableCount < 4 ? 'pointer-events-none opacity-50' : ''}`} aria-disabled={playlist.playableCount < 4}>
+          <Link
+            href={`/play?playlist=${playlist.id}`}
+            className={`btn btn-primary ${playlist.playableCount < minimum ? 'pointer-events-none opacity-50' : ''}`}
+            aria-disabled={playlist.playableCount < minimum}
+          >
             <Play aria-hidden className="size-4 fill-current" />
             Host with this playlist
           </Link>
@@ -70,15 +81,24 @@ async function PlaylistDetail({ params }: { params: PageProps<'/playlists/[id]'>
             <strong className="text-paper">{playlist.playableCount}</strong> playable
             {playlist.pendingCount ? <>, {playlist.pendingCount} waiting</> : null}
             {playlist.reviewCount ? <>, {playlist.reviewCount} to review</> : null}
-            {playlist.unavailableCount ? <>, {playlist.unavailableCount} unavailable</> : null}
-            {' '}of {playlist.trackCount} {playlist.trackCount === 1 ? 'song' : 'songs'}
+            {playlist.unavailableCount ? <>, {playlist.unavailableCount} unavailable</> : null} of {playlist.trackCount}{' '}
+            {playlist.trackCount === 1 ? 'song' : 'songs'}
           </p>
         </div>
-        {isOwner ? <MatchProgress playlistId={playlist.id} total={playlist.trackCount} pending={playlist.pendingCount} queuedSince={job?.status === 'queued' ? job.updatedAt : null} /> : null}
+        {matchState ? (
+          <MatchProgress
+            playlistId={playlist.id}
+            total={playlist.trackCount}
+            pending={playlist.pendingCount}
+            playable={playlist.playableCount}
+            minimum={minimum}
+            state={matchState}
+          />
+        ) : null}
         {isOwner && playlist.reviewCount ? (
           <p className="max-w-2xl rounded-xl bg-amber/10 px-4 py-3 text-sm text-amber">
-            {playlist.reviewCount === 1 ? 'One song has' : `${playlist.reviewCount} songs have`} a possible preview that might be a different version. Check the
-            songs marked “Needs review” below and choose <strong>Use it</strong> or <strong>Not it</strong>.
+            {playlist.reviewCount === 1 ? 'One song has' : `${playlist.reviewCount} songs have`} a possible preview that might be a different version.
+            Check the songs marked “Needs review” below and choose <strong>Use it</strong> or <strong>Not it</strong>.
           </p>
         ) : null}
       </header>
@@ -120,7 +140,9 @@ async function PlaylistDetail({ params }: { params: PageProps<'/playlists/[id]'>
                 </div>
                 <div className="ml-10 flex items-center gap-2 sm:ml-0">
                   {isOwner && t.status === 'needs_review' ? <ReviewButtons playlistId={playlist.id} trackId={t.id} title={t.song.title} /> : null}
-                  {isOwner && (t.status === 'unavailable' || t.status === 'failed') ? <RetryTrackButton playlistId={playlist.id} trackId={t.id} title={t.song.title} /> : null}
+                  {isOwner && (t.status === 'unavailable' || t.status === 'failed') ? (
+                    <RetryTrackButton playlistId={playlist.id} trackId={t.id} title={t.song.title} />
+                  ) : null}
                   <TrackStatusBadge status={t.status} reason={t.statusReason} />
                   {isOwner ? <RemoveTrackButton playlistId={playlist.id} trackId={t.id} title={t.song.title} /> : null}
                 </div>

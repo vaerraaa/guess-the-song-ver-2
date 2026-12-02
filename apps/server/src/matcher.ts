@@ -56,6 +56,7 @@ export async function findBestMatch(song: SongToMatch, storefronts: string[], se
 /** Waits so calls stay under `perMinute`. */
 export class RateLimiter {
   private next = 0;
+  private pausedUntil = 0;
   private readonly gapMs: number;
   private readonly now: () => number;
   constructor(perMinute: number, now: () => number = Date.now) {
@@ -70,7 +71,12 @@ export class RateLimiter {
   }
   /** Stop for a while after the provider said "too many requests". */
   pause(ms: number) {
-    this.next = Math.max(this.next, this.now() + ms);
+    this.pausedUntil = Math.max(this.pausedUntil, this.now() + ms);
+    this.next = Math.max(this.next, this.pausedUntil);
+  }
+  /** How much longer a pause asked for by the provider lasts (0 when there is none). */
+  get pausedForMs(): number {
+    return Math.max(0, this.pausedUntil - this.now());
   }
 }
 
@@ -104,6 +110,8 @@ export class Matcher {
   private again = false;
   private stopped = false;
   private lastSweep = 0;
+  /** When the worker last started or finished a song (this machine's clock). */
+  private lastProgress = 0;
   private readonly limiter: RateLimiter;
   private readonly search: SearchFn;
   private readonly log: (message: string, error?: unknown) => void;
@@ -114,7 +122,7 @@ export class Matcher {
   constructor(db: SupabaseClient, options: MatcherOptions) {
     this.db = db;
     this.options = options;
-    this.limiter = new RateLimiter(options.searchesPerMinute ?? 16);
+    this.limiter = new RateLimiter(options.searchesPerMinute ?? 20);
     this.log = options.log ?? ((m, e) => console.error(`[matcher] ${m}`, e ?? ''));
     const search = options.search ?? ((term: string, storefront: string) => searchItunes(term, storefront));
     this.search = async (term, storefront) => {
@@ -145,6 +153,14 @@ export class Matcher {
     return this.busy;
   }
 
+  /**
+   * For /health: whether the worker is busy, how long since it last finished a song, and how
+   * long Apple's "slow down" pause has left. Measured here, so other machines' clocks don't matter.
+   */
+  status() {
+    return { busy: this.busy, quietMs: this.busy ? Date.now() - this.lastProgress : 0, pausedForMs: this.limiter.pausedForMs };
+  }
+
   /** Look for work now (the web app calls this after an import). */
   poke() {
     if (this.stopped) return;
@@ -153,6 +169,7 @@ export class Matcher {
       return;
     }
     this.busy = true;
+    this.lastProgress = Date.now();
     void this.work()
       .catch((error) => this.log('matching loop failed', error))
       .finally(() => {
@@ -209,6 +226,7 @@ export class Matcher {
           const reason = error instanceof RateLimitedError ? 'The preview service is busy. Try again in a few minutes.' : 'Something went wrong while matching. Try again.';
           await this.setTrack(track.id, 'failed', reason);
         }
+        this.lastProgress = Date.now();
       }
       // Still alive: keep the lock, and show progress.
       await this.db

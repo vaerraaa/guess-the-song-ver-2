@@ -67,7 +67,7 @@ describe('migrations', () => {
     expect(rows[0]).toMatchObject({ id: ALICE, username: 'alice', is_guest: false });
     expect(rows[1]?.username).toMatch(/^Alice_\d{5}$/); // case-insensitive clash got a suffix
     expect(rows[2]).toMatchObject({ is_guest: true });
-    expect(rows[2]?.username).toMatch(/^guest/);
+    expect(rows[2]?.username).toMatch(/^player_\d{5}$/); // anonymous players get a numbered nickname
   });
 
   it('seed 15 built-in public playlists with playable tracks', async () => {
@@ -119,8 +119,11 @@ describe('row-level security', () => {
     await fails(as(ALICE, `insert into public.playlists (owner_id, title, source_provider) values ($1, 'X', 'builtin')`, [ALICE]));
   });
 
-  it('stops guests owning playlists', async () => {
-    await fails(as(GUEST, `insert into public.playlists (owner_id, title) values ($1, 'Guest list')`, [GUEST]));
+  it('lets anonymous (no sign-in) players own playlists, but only their own', async () => {
+    const { rows } = await as<{ id: string }>(GUEST, `insert into public.playlists (owner_id, title) values ($1, 'Browser list') returning id`, [GUEST]);
+    expect(rows).toHaveLength(1);
+    await fails(as(GUEST, `insert into public.playlists (owner_id, title) values ($1, 'Not mine')`, [ALICE]));
+    expect((await as(ALICE, `update public.playlists set title = 'Hijacked' where id = $1 returning id`, [rows[0]!.id])).rows).toHaveLength(0);
   });
 
   it('hides private playlists from other users and visitors', async () => {
@@ -182,16 +185,18 @@ describe('row-level security', () => {
     expect(self.rows).toHaveLength(0);
     const accepted = await as(BOB, `update public.friendships set status = 'accepted' where requester_id = $1 returning status`, [ALICE]);
     expect(accepted.rows).toHaveLength(1);
-    await fails(as(GUEST, `insert into public.friendships (requester_id, addressee_id) values ($1, $2)`, [GUEST, ALICE]));
+    await as(GUEST, `insert into public.friendships (requester_id, addressee_id) values ($1, $2)`, [GUEST, ALICE]);
+    await fails(as(GUEST, `insert into public.friendships (requester_id, addressee_id) values ($1, $2)`, [BOB, ALICE]));
   });
 
-  it('serves the public leaderboard without guests', async () => {
+  it('serves the public leaderboard, anonymous players included', async () => {
     await db.query(`insert into public.player_stats (user_id, games_played, games_won, answers, correct_answers, total_correct_ms) values ($1, 4, 1, 40, 30, 90000), ($2, 1, 1, 10, 10, 10000)`, [ALICE, GUEST]);
-    const { rows } = await as<{ username: string; win_pct: string; accuracy_pct: string; avg_response_ms: number }>('anon', `select username, win_pct, accuracy_pct, avg_response_ms from public.leaderboard`);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ username: 'alice_2', avg_response_ms: 3000 });
-    expect(Number(rows[0]?.win_pct)).toBe(25);
-    expect(Number(rows[0]?.accuracy_pct)).toBe(75);
+    const { rows } = await as<{ user_id: string; username: string; win_pct: string; accuracy_pct: string; avg_response_ms: number }>('anon', `select user_id, username, win_pct, accuracy_pct, avg_response_ms from public.leaderboard`);
+    expect(rows).toHaveLength(2);
+    const alice = rows.find((r) => r.user_id === ALICE);
+    expect(alice).toMatchObject({ username: 'alice_2', avg_response_ms: 3000 });
+    expect(Number(alice?.win_pct)).toBe(25);
+    expect(Number(alice?.accuracy_pct)).toBe(75);
   });
 });
 
@@ -248,7 +253,9 @@ describe('game engine storage', () => {
       total_points: (before[ALICE]?.total_points ?? 0) + 800,
       best_score: Math.max(before[ALICE]?.best_score ?? 0, 500),
     });
-    expect(after[GUEST]).toEqual(before[GUEST]); // guests get no stats
+    // Anonymous players earn stats too (there are no accounts any more).
+    expect(after[GUEST]?.games_played).toBe((before[GUEST]?.games_played ?? 0) + 2);
+    expect(after[GUEST]?.total_points).toBe((before[GUEST]?.total_points ?? 0) + 200);
   });
 });
 

@@ -2,34 +2,34 @@
 // Live progress while the matching worker finds previews for a playlist's songs. Track rows
 // change in the database; Supabase Realtime tells us, and the page re-renders from the server.
 
-import { LoaderCircle } from 'lucide-react';
+import { LoaderCircle, PauseCircle, Play } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
+import type { MatchState } from '@/lib/playlists';
 import { createClient } from '@/lib/supabase/client';
+
+/** Songs matched per minute: Apple allows about 20 searches a minute, and a few songs need two. */
+const SONGS_PER_MINUTE = 17;
 
 export function MatchProgress({
   playlistId,
   total,
   pending,
-  queuedSince,
+  playable,
+  minimum,
+  state,
 }: {
   playlistId: string;
   total: number;
   pending: number;
-  /** When the job was queued, if no worker has picked it up yet. */
-  queuedSince: string | null;
+  playable: number;
+  /** Playable songs a game needs with the default settings. */
+  minimum: number;
+  state: MatchState;
 }) {
   const router = useRouter();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Only mention a sleeping matching service after a real wait, not in the first moments.
-  const [stalledSince, setStalledSince] = useState<string | null>(null);
-  const stalled = queuedSince !== null && stalledSince === queuedSince;
-  useEffect(() => {
-    if (!queuedSince) return;
-    const wait = Math.max(0, Date.parse(queuedSince) + 20_000 - Date.now());
-    const t = setTimeout(() => setStalledSince(queuedSince), wait);
-    return () => clearTimeout(t);
-  }, [queuedSince]);
 
   useEffect(() => {
     if (!pending) return;
@@ -50,7 +50,8 @@ export function MatchProgress({
       .subscribe((status: string) => {
         if (status === 'SUBSCRIBED') refresh();
       });
-    // A slow fallback in case a realtime message is missed.
+    // A slow fallback in case a realtime message is missed. It also re-checks whether matching
+    // has paused, and notices when it starts again.
     const poll = setInterval(refresh, 10_000);
     return () => {
       clearInterval(poll);
@@ -62,19 +63,67 @@ export function MatchProgress({
 
   if (!pending) return null;
   const done = total - pending;
-  const minutes = Math.max(1, Math.round((pending * 4) / 60));
+  const minutes = Math.max(1, Math.ceil(pending / SONGS_PER_MINUTE));
+  const paused = state.phase === 'offline' || state.phase === 'off';
+  const Icon = paused ? PauseCircle : LoaderCircle;
+
   return (
-    <div role="status" className="max-w-2xl space-y-3 rounded-2xl bg-violet/10 px-4 py-3.5 text-sm ring-1 ring-violet/25">
-      <p className="flex items-center gap-2 font-semibold text-violet-soft">
-        <LoaderCircle aria-hidden className="size-4 animate-spin" />
-        Finding previews: {done} of {total} checked
+    <div
+      role="status"
+      className={`max-w-2xl space-y-3 rounded-2xl px-4 py-3.5 text-sm ring-1 ${paused ? 'bg-coral/10 ring-coral/30' : 'bg-violet/10 ring-violet/25'}`}
+    >
+      <p className={`flex items-center gap-2 font-semibold ${paused ? 'text-coral' : 'text-violet-soft'}`}>
+        <Icon aria-hidden className={`size-4 ${paused ? '' : 'animate-spin'}`} />
+        {paused ? 'Matching has paused' : 'Finding previews'}: {done} of {total} checked
       </p>
       <progress className="match-progress" max={total} value={done} aria-label="Songs checked" />
       <p className="text-haze">
-        {stalled
-          ? 'Waiting for the matching service to start. On the free plan it can take a minute to wake up.'
-          : `About ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} to go. Each song is looked up in Apple’s catalogue of official 30-second previews. You can leave this page; it carries on.`}
+        <Explanation state={state} minutes={minutes} />
       </p>
+      {playable >= minimum ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
+          <p className="text-haze">
+            <strong className="text-paper">{playable}</strong> songs are ready, enough to play now. Songs that finish later join your next game.
+          </p>
+          <Link href={`/play?playlist=${playlistId}`} className="btn btn-secondary btn-sm">
+            <Play aria-hidden className="size-3.5 fill-current" />
+            Host now
+          </Link>
+        </div>
+      ) : null}
     </div>
   );
+}
+
+function Explanation({ state, minutes }: { state: MatchState; minutes: number }) {
+  switch (state.phase) {
+    case 'offline':
+      return state.local ? (
+        <>
+          The game server finds the previews, and it isn’t running. Start it with <code className="text-paper">npm run dev</code>, which runs it
+          together with the website. Matching picks up where it stopped.
+        </>
+      ) : (
+        <>
+          The game server finds the previews, and it isn’t answering. On free hosting it can take a minute to wake up. Matching picks up where it
+          stopped.
+        </>
+      );
+    case 'off':
+      return (
+        <>
+          The game server is running with matching turned off (<code className="text-paper">MATCHING=off</code>). Restart it without that setting to
+          finish these songs.
+        </>
+      );
+    case 'slow':
+      return <>Taking longer than usual. Apple sometimes asks for a pause of a minute or so; matching carries on by itself.</>;
+    default:
+      return (
+        <>
+          About {minutes} {minutes === 1 ? 'minute' : 'minutes'} to go. Each song is looked up in Apple’s catalogue of official 30-second previews.
+          You can leave this page; it carries on.
+        </>
+      );
+  }
 }

@@ -27,7 +27,7 @@ function failure(err: unknown, values?: Record<string, string>): FormState {
 
 export async function createRoomAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const user = await getCurrentUser();
-  if (!user) redirect('/login?next=/play');
+  if (!user) redirect('/start?next=/play');
   if (!allow(`room:create:${user.id}`, 10, 10 * 60_000)) return { error: 'You’re creating rooms too quickly. Wait a minute and try again.' };
   let code: string;
   try {

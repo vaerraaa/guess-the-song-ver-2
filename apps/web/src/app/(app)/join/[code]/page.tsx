@@ -1,11 +1,10 @@
 import { MODES, parseRoomCode } from '@gts/core';
 import { ListMusic, Users } from 'lucide-react';
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { JoinCodeForm } from '@/components/CodeInput';
-import { GuestButton, JoinRoomForm } from '@/components/JoinForms';
+import { JoinRoomForm, StartButton } from '@/components/JoinForms';
 import { PageSkeleton } from '@/components/PageHeader';
 import { RoomCode } from '@/components/RoomCode';
 import { SetupNotice } from '@/components/SetupNotice';
@@ -24,7 +23,9 @@ async function JoinRoom({ params }: { params: PageProps<'/join/[code]'>['params'
     return (
       <div className="max-w-xl space-y-6">
         <h1 className="text-3xl font-extrabold">That room isn’t open</h1>
-        <p className="text-haze">No open room has the code {code ?? raw.toUpperCase()}. Check the code with your host; rooms close when everyone leaves.</p>
+        <p className="text-haze">
+          No open room has the code {code ?? raw.toUpperCase()}. Check the code with your host; rooms close when everyone leaves.
+        </p>
         <div className="panel p-6">
           <JoinCodeForm />
         </div>
@@ -46,7 +47,8 @@ async function JoinRoom({ params }: { params: PageProps<'/join/[code]'>['params'
         <ul className="space-y-2 text-haze">
           {preview.playlistTitle ? (
             <li className="flex items-center gap-2">
-              <ListMusic aria-hidden className="size-4 text-amber" /> {preview.playlistTitle}, {MODES[preview.settings.mode].name} mode, {preview.settings.rounds} rounds
+              <ListMusic aria-hidden className="size-4 text-amber" /> {preview.playlistTitle}, {MODES[preview.settings.mode].name} mode,{' '}
+              {preview.settings.rounds} rounds
             </li>
           ) : null}
           <li className="flex items-center gap-2">
@@ -62,17 +64,9 @@ async function JoinRoom({ params }: { params: PageProps<'/join/[code]'>['params'
           <JoinRoomForm code={preview.code} defaultName={user.username} />
         ) : (
           <div className="space-y-5">
-            <h2 className="text-xl font-bold">How do you want to play?</h2>
-            <GuestButton next={next} />
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Link href={`/login?next=${encodeURIComponent(next)}`} className="btn btn-secondary">
-                Sign in
-              </Link>
-              <Link href={`/signup?next=${encodeURIComponent(next)}`} className="btn btn-secondary">
-                Create account
-              </Link>
-            </div>
-            <p className="text-sm text-dim">Guests can play right away. An account keeps your stats and lets you host.</p>
+            <h2 className="text-xl font-bold">Ready to join?</h2>
+            <StartButton next={next} />
+            <p className="text-sm text-dim">No account needed. You’ll pick the name the others see on the next step.</p>
           </div>
         )}
       </section>

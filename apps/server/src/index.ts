@@ -20,6 +20,8 @@ const MATCH_STOREFRONTS = (process.env.MATCH_STOREFRONTS ?? 'US,IN')
   .map((s) => s.trim().toUpperCase())
   .filter((s) => /^[A-Z]{2}$/.test(s));
 const MATCHING = process.env.MATCHING !== 'off';
+// iTunes searches per minute. Apple documents roughly 20; if it pushes back, the matcher waits a minute.
+const MATCH_SEARCHES_PER_MINUTE = Math.min(30, Math.max(1, Number(process.env.MATCH_SEARCHES_PER_MINUTE) || 20));
 const isAllowed = (origin: string | undefined) => originAllowed(origin, ALLOWED_ORIGINS);
 
 if (!SUPABASE_URL || !SECRET_KEY) {
@@ -38,14 +40,24 @@ async function verifyToken(token: string): Promise<string | null> {
 }
 
 const hub = new Hub(createSupabaseStore(db), verifyToken);
-const matcher = new Matcher(db, { storefronts: MATCH_STOREFRONTS.length ? MATCH_STOREFRONTS : ['US'] });
+const matcher = new Matcher(db, { storefronts: MATCH_STOREFRONTS.length ? MATCH_STOREFRONTS : ['US'], searchesPerMinute: MATCH_SEARCHES_PER_MINUTE });
 
 const http = createServer((req, res) => {
   const origin = req.headers.origin;
   if (origin && isAllowed(origin)) res.setHeader('access-control-allow-origin', origin);
   if (req.url === '/health' || req.url === '/') {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-    res.end(JSON.stringify({ ok: true, ...hub.stats, matching: MATCHING ? (matcher.running ? 'busy' : 'idle') : 'off' }));
+    const m = matcher.status();
+    res.end(
+      JSON.stringify({
+        ok: true,
+        ...hub.stats,
+        matching: MATCHING ? (m.busy ? 'busy' : 'idle') : 'off',
+        // Seconds since the worker last finished a song, and left of a pause Apple asked for.
+        matchingQuietSec: Math.round(m.quietMs / 1000),
+        matchingPausedSec: Math.round(m.pausedForMs / 1000),
+      }),
+    );
     return;
   }
   // The web app pokes this after an import so matching starts at once (and a sleeping free
@@ -100,7 +112,9 @@ const restored = await hub.restore().catch((error) => {
 if (MATCHING) matcher.start();
 
 http.listen(PORT, () => {
-  console.log(`Game server on http://localhost:${PORT} (rooms restored: ${restored}; origins: ${ALLOWED_ORIGINS.join(', ')}; matching: ${MATCHING ? MATCH_STOREFRONTS.join(', ') : 'off'})`);
+  console.log(
+    `Game server on http://localhost:${PORT} (rooms restored: ${restored}; origins: ${ALLOWED_ORIGINS.join(', ')}; matching: ${MATCHING ? `${MATCH_STOREFRONTS.join(', ')} at ${MATCH_SEARCHES_PER_MINUTE}/min` : 'off'})`,
+  );
 });
 
 function shutdown() {

@@ -22,7 +22,7 @@ export const metadata: Metadata = { title: 'Lobby' };
 async function Lobby({ params }: { params: PageProps<'/room/[code]'>['params'] }) {
   const { code: raw } = await params;
   const code = parseRoomCode(raw) ?? raw.toUpperCase();
-  const user = await requireUser(`/join/${code}`, `/join/${code}`);
+  const user = await requireUser(`/join/${code}`);
   const room = await getRoomView(user, code);
 
   if (!room) {

@@ -6,7 +6,7 @@ The game engine: Browsers connect over a WebSocket. The server alone decides whe
 
 ```
 src/index.ts    HTTP (GET /health) + WebSocket upgrade on /ws, origin check, heartbeat
-src/hub.ts      connections ↔ rooms: sign-in check, rate limits, per-player views
+src/hub.ts      connections ↔ rooms: session check, rate limits, per-player views
 src/engine.ts   one RoomEngine per open room: rounds, answers, scoring, snapshots
 src/store.ts    Supabase (service_role) reads and writes
 src/audio.ts    fresh preview links (iTunes Lookup API) and catalogue search (iTunes Search API)
@@ -35,6 +35,7 @@ Locally it reads the Supabase settings from `apps/web/.env.local`. It needs:
 | `PORT` | Default 4000. Render sets it for you. |
 | `MATCH_STOREFRONTS` | iTunes stores searched when matching, in order. Default `US,IN`. |
 | `MATCHING` | Set to `off` to run without the matching worker. |
+| `MATCH_SEARCHES_PER_MINUTE` | iTunes searches a minute, 1 to 30. Default 20, the rate Apple documents. If Apple answers “too many requests”, the worker waits a minute and carries on. |
 
 The web app finds the server via `NEXT_PUBLIC_GAME_SERVER_URL` (default `ws://localhost:4000`).
 
@@ -44,7 +45,7 @@ The web app finds the server via `NEXT_PUBLIC_GAME_SERVER_URL` (default `ws://lo
 2. Each round sends the clip and the four options with a short lead-in, so every browser has buffered the audio before `startsAt`. The answer timer runs from `startsAt` on the server clock. Browsers estimate their offset from that clock with ping/pong.
 3. Answers are timestamped when they arrive. The round ends at the deadline, or as soon as every connected player has answered.
 4. The reveal shows the song and each player's points. Only then are the round and its answers written to the readable game tables, so nobody can look the song up mid-round.
-5. After the last round, results go to `game_results`. `record_game_stats` adds them to lifetime stats for account holders (guests get none).
+5. After the last round, results go to `game_results`. `record_game_stats` adds them to every player's lifetime stats.
 
 The full room state, including the songs still to come, is snapshotted to `game_snapshots` after every change. That table has no user grants, so only this server can read it. After a restart the server reloads those snapshots and keeps the timers going. Browsers reconnect on their own and pick up where they were.
 

@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: 'Home' };
 
 async function Dashboard() {
   const user = await requireUser('/dashboard');
-  const [mine, themes] = await Promise.all([user.isGuest ? Promise.resolve([]) : listMyPlaylists(user), listThemePlaylists()]);
+  const [mine, themes] = await Promise.all([listMyPlaylists(user), listThemePlaylists()]);
 
   return (
     <div className="space-y-12">
@@ -41,41 +41,29 @@ async function Dashboard() {
         </div>
       </section>
 
-      {user.isGuest ? (
-        <section className="panel flex flex-wrap items-center justify-between gap-4 p-6">
-          <div className="space-y-1">
-            <h2 className="text-xl font-bold">You’re playing as a guest</h2>
-            <p className="text-haze">Create a free account to host games, build playlists and keep your stats.</p>
-          </div>
-          <Link href="/signup" className="btn btn-primary">
-            Create account
+      <section className="space-y-4">
+        <div className="flex items-end justify-between gap-4">
+          <h2 className="text-2xl font-bold">Your playlists</h2>
+          <Link href="/playlists" className="btn btn-ghost btn-sm">
+            See all
           </Link>
-        </section>
-      ) : (
-        <section className="space-y-4">
-          <div className="flex items-end justify-between gap-4">
-            <h2 className="text-2xl font-bold">Your playlists</h2>
-            <Link href="/playlists" className="btn btn-ghost btn-sm">
-              See all
+        </div>
+        {mine.length ? (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {mine.slice(0, 3).map((p) => (
+              <PlaylistCard key={p.id} playlist={p} />
+            ))}
+          </div>
+        ) : (
+          <div className="panel flex flex-wrap items-center justify-between gap-4 border-dashed p-6">
+            <p className="text-haze">No playlists yet. Build one from the songs you and your friends love.</p>
+            <Link href="/playlists/new" className="btn btn-secondary">
+              <ListPlus aria-hidden className="size-4" />
+              New playlist
             </Link>
           </div>
-          {mine.length ? (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {mine.slice(0, 3).map((p) => (
-                <PlaylistCard key={p.id} playlist={p} />
-              ))}
-            </div>
-          ) : (
-            <div className="panel flex flex-wrap items-center justify-between gap-4 border-dashed p-6">
-              <p className="text-haze">No playlists yet. Build one from the songs you and your friends love.</p>
-              <Link href="/playlists/new" className="btn btn-secondary">
-                <ListPlus aria-hidden className="size-4" />
-                New playlist
-              </Link>
-            </div>
-          )}
-        </section>
-      )}
+        )}
+      </section>
 
       <section className="space-y-4">
         <div className="space-y-1">

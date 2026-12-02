@@ -33,8 +33,8 @@ export default function LandingPage() {
               <Link href="/play" className="btn btn-primary">
                 Host a game
               </Link>
-              <Link href="/signup" className="btn btn-secondary">
-                Create a free account
+              <Link href="/playlists/new" className="btn btn-secondary">
+                Make a playlist
               </Link>
             </div>
           </div>

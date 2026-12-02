@@ -5,14 +5,14 @@ import { Suspense } from 'react';
 import { PageHeader, PageSkeleton } from '@/components/PageHeader';
 import { PlaylistCard } from '@/components/PlaylistCard';
 import { SetupNotice } from '@/components/SetupNotice';
-import { requireMember } from '@/lib/auth';
+import { requireUser } from '@/lib/auth';
 import { isSupabaseConfigured } from '@/lib/env';
 import { listMyPlaylists, listThemePlaylists } from '@/lib/playlists';
 
 export const metadata: Metadata = { title: 'Playlists' };
 
 async function Library() {
-  const user = await requireMember('/playlists');
+  const user = await requireUser('/playlists');
   const [mine, themes] = await Promise.all([listMyPlaylists(user), listThemePlaylists()]);
   return (
     <div className="space-y-12">

@@ -1,7 +1,5 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { Suspense } from 'react';
-import { signOut } from '@/app/actions/auth';
 import { PageHeader, PageSkeleton } from '@/components/PageHeader';
 import { ProfileForm } from '@/components/ProfileForm';
 import { SetupNotice } from '@/components/SetupNotice';
@@ -21,27 +19,14 @@ async function SettingsContent() {
         <ProfileForm username={user.username} avatarColor={user.avatarColor} />
       </section>
 
-      <section aria-labelledby="account" className="panel space-y-4 p-5 sm:p-6">
-        <h2 id="account" className="text-xl font-bold">
-          Account
+      <section aria-labelledby="this-browser" className="panel space-y-3 p-5 sm:p-6">
+        <h2 id="this-browser" className="text-xl font-bold">
+          This browser
         </h2>
-        {user.isGuest ? (
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <p className="text-haze">You’re a guest. Create an account to keep your name, host games and save stats.</p>
-            <Link href="/signup?next=/settings" className="btn btn-primary">
-              Create account
-            </Link>
-          </div>
-        ) : (
-          <p className="text-haze">
-            Signed in as <strong className="text-paper">{user.email ?? user.username}</strong>.
-          </p>
-        )}
-        <form action={signOut}>
-          <button type="submit" className="btn btn-secondary">
-            Sign out
-          </button>
-        </form>
+        <p className="text-haze">
+          There are no accounts. This browser is your player: your nickname, playlists and stats stay with it. Clearing this site’s data, using a
+          private window or switching to another device starts a new player, and playlists made here won’t come along.
+        </p>
       </section>
     </div>
   );
