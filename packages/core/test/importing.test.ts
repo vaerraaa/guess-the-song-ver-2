@@ -128,6 +128,13 @@ describe('delimited files', () => {
     expect(out.skipped).toBe(1);
   });
 
+  it('keeps a long list whole (there is no 500-song limit any more)', () => {
+    const lines = Array.from({ length: 2_000 }, (_, i) => `Song ${i} - Artist ${i}`);
+    const out = parseList(lines.join('\n'));
+    expect(out.rows).toHaveLength(2_000);
+    expect(out.overLimit).toBe(0);
+  });
+
   it('drops duplicates and stops at the import limit', () => {
     const lines = Array.from({ length: MAX_IMPORT_TRACKS + 5 }, (_, i) => `Song ${i} - Artist ${i}`);
     const out = parseList(['Same - Band', 'Same - Band', ...lines].join('\n'));

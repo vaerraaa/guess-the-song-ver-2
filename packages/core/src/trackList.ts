@@ -3,7 +3,8 @@
 import { TEXT_LIMITS, cleanText } from './types.ts';
 
 const SEPARATORS = [' - ', ' – ', ' — ', '\t', ' by '];
-export const MAX_PASTED_TRACKS = 500;
+/** Same safety ceiling as MAX_IMPORT_TRACKS in importing.ts. */
+export const MAX_PASTED_TRACKS = 10_000;
 
 export interface ParsedLine {
   line: string;

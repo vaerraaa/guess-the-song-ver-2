@@ -1,12 +1,15 @@
 import 'server-only';
-import { type ImportRow, type SourceProvider, TEXT_LIMITS, type TrackStatus, cleanText, songKey } from '@gts/core';
+import { type ImportRow, MAX_IMPORT_TRACKS, type SourceProvider, TEXT_LIMITS, type TrackStatus, cleanText, songKey } from '@gts/core';
 import { after } from 'next/server';
 import type { CurrentUser } from '@/lib/auth';
 import { GAME_SERVER_URL } from '@/lib/env';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 
-export const MAX_TRACKS_PER_PLAYLIST = 500;
+/** A safety ceiling only (see MAX_IMPORT_TRACKS); playlists are otherwise unlimited. */
+export const MAX_TRACKS_PER_PLAYLIST = MAX_IMPORT_TRACKS;
+/** Supabase returns at most this many rows per request, so bigger reads go page by page. */
+const PAGE_ROWS = 1000;
 export const MAX_PLAYLISTS_PER_USER = 100;
 
 export type Visibility = 'private' | 'unlisted' | 'public';
@@ -94,17 +97,23 @@ export async function listThemePlaylists(): Promise<PlaylistSummary[]> {
 export async function getPlaylist(id: string): Promise<{ playlist: PlaylistSummary; tracks: PlaylistTrack[] } | null> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
   const supabase = await createClient();
-  const [{ data: summary }, { data: tracks }] = await Promise.all([
-    supabase.from('playlist_summaries').select(SUMMARY_COLUMNS).eq('id', id).maybeSingle(),
-    supabase
-      .from('playlist_tracks')
-      .select('id, position, status, status_reason, song:songs(id, title, artist, album, artwork_url)')
-      .eq('playlist_id', id)
-      .order('position')
-      .order('added_at')
-      .limit(MAX_TRACKS_PER_PLAYLIST),
-  ]);
+  const { data: summary } = await supabase.from('playlist_summaries').select(SUMMARY_COLUMNS).eq('id', id).maybeSingle();
   if (!summary) return null;
+  // Every track, a page at a time (the id breaks ties so pages never overlap or skip).
+  const total = Math.min((summary as SummaryRow).track_count ?? 0, MAX_TRACKS_PER_PLAYLIST);
+  const pages = await Promise.all(
+    Array.from({ length: Math.ceil(total / PAGE_ROWS) }, (_, page) =>
+      supabase
+        .from('playlist_tracks')
+        .select('id, position, status, status_reason, song:songs(id, title, artist, album, artwork_url)')
+        .eq('playlist_id', id)
+        .order('position')
+        .order('added_at')
+        .order('id')
+        .range(page * PAGE_ROWS, page * PAGE_ROWS + PAGE_ROWS - 1),
+    ),
+  );
+  const tracks = pages.flatMap((p) => p.data ?? []);
   return {
     playlist: toSummary(summary as SummaryRow),
     tracks: ((tracks ?? []) as unknown as {

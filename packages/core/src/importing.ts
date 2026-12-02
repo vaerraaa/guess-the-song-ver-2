@@ -6,8 +6,12 @@ import { ALTERNATE_VERSION, basicNormalize, coreTitle, similarity, splitArtists 
 import { parseTrackList } from './trackList.ts';
 import { TEXT_LIMITS, cleanText } from './types.ts';
 
-/** Most songs one import takes (also the playlist size limit). */
-export const MAX_IMPORT_TRACKS = 500;
+/**
+ * A safety ceiling, not a size anyone should meet: the most songs one import takes, and one
+ * playlist holds. It matches Spotify's own playlist maximum (YouTube's is 5,000), so real
+ * playlists fit whole; it only stops a runaway paste from filling the free database.
+ */
+export const MAX_IMPORT_TRACKS = 10_000;
 
 // ── Links ─────────────────────────────────────────────────────────────────────────────────────
 

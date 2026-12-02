@@ -99,7 +99,7 @@ function importSummary(r: ImportResult): string {
   if (r.playable) parts.push(`${r.playable} can play now.`);
   if (r.pending) parts.push(`${r.pending} ${r.pending === 1 ? 'is' : 'are'} being matched to a preview.`);
   if (r.duplicates) parts.push(`${r.duplicates} already in the playlist.`);
-  if (r.overLimit) parts.push(`${r.overLimit} left out: playlists hold up to 500 songs.`);
+  if (r.overLimit) parts.push(`${r.overLimit} left out: playlists hold up to ${MAX_IMPORT_TRACKS.toLocaleString('en-US')} songs.`);
   return parts.join(' ');
 }
 
@@ -135,7 +135,8 @@ const FILE_PROVIDERS: SourceProvider[] = ['csv', 'paste', 'spotify', 'apple_musi
 
 /** Read rows sent by the browser (a parsed file or pasted list). They are re-checked here. */
 function readRows(raw: string): ImportRow[] | null {
-  if (raw.length > 400_000) return null;
+  // About 200 characters a row at most, for the largest playlist allowed.
+  if (raw.length > MAX_IMPORT_TRACKS * 400) return null;
   let data: unknown;
   try {
     data = JSON.parse(raw);

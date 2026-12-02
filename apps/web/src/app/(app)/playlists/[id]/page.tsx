@@ -129,7 +129,12 @@ async function PlaylistDetail({ params }: { params: PageProps<'/playlists/[id]'>
         {tracks.length ? (
           <ol className="panel divide-y divide-plum-line/70 overflow-hidden">
             {tracks.map((t, i) => (
-              <li key={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:flex-nowrap sm:gap-4">
+              // content-visibility lets the browser skip laying out rows that are off screen, so
+              // a playlist with thousands of songs still scrolls smoothly.
+              <li
+                key={t.id}
+                className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 [contain-intrinsic-size:auto_4.5rem] [content-visibility:auto] sm:flex-nowrap sm:gap-4"
+              >
                 <span className="w-7 shrink-0 text-right text-sm text-dim tabular-nums">{i + 1}</span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-semibold">{t.song.title}</p>

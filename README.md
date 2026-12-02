@@ -111,7 +111,7 @@ Only official, documented APIs are used, and nothing is scraped. What each servi
 | Apple Music | Album: paste the link. Playlist: export it from the Music app (or iTunes) with *File › Library › Export Playlist…* and upload the file | Albums come through the free iTunes Lookup API and play straight away. Reading playlists needs Apple's paid developer program. |
 | Spotify | Upload `Playlist1.json` from *Download your data* on your Spotify account's Privacy page, or a CSV from a playlist-export tool | Since February 2026, Spotify's API returns a playlist's songs only to an app that the playlist's owner signs in to with Premium, with at most 5 approved users per app ([Spotify's migration guide](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide)). |
 
-An import holds up to 500 songs. Files and pasted lists are read in the browser and previewed before anything is saved, and the server checks every row again. Ids, ISRCs and artwork from uploaded files are ignored, because song records are shared between playlists.
+Playlists have no practical size limit: there's only a safety ceiling of 10,000 songs (Spotify's own maximum; YouTube's is 5,000), so a runaway paste can't fill the free database. Big playlists take a while to match, at about 20 songs a minute, but you can host as soon as enough are playable. Files and pasted lists are read in the browser and previewed before anything is saved, and the server checks every row again. Ids, ISRCs and artwork from uploaded files are ignored, because song records are shared between playlists.
 
 **Matching** runs in the game server (`apps/server/src/matcher.ts`). For each song it tries three things in order:
 1. Reuse a match another playlist already found.
@@ -146,4 +146,4 @@ The free quota is 10,000 units a day. An import uses 1 unit per 50 songs.
 - **Supabase Free:** pauses a project after 7 days without activity (unpause it from the dashboard). Also 500 MB database, 200 concurrent Realtime connections and 50k monthly active users. All of these are plenty for friends.
 - **Vercel Hobby** (planned host for `apps/web`): free for non-commercial use, which this project is.
 - **Audio:** only official 30-second previews from Apple's iTunes catalogue. No audio is downloaded or stored.
-- **YouTube Data API:** 10,000 free units a day. Importing a 500-song playlist uses about 11.
+- **YouTube Data API:** 10,000 free units a day. Importing a 500-song playlist uses about 11, and the largest YouTube allows (5,000 songs) about 101.

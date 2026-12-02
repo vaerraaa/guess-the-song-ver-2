@@ -135,7 +135,7 @@ function LinkImport({ playlistId }: { playlistId: string | null }) {
             ) : link?.kind === 'unsupported' ? (
               <span className="text-coral">{info?.label}</span>
             ) : (
-              'YouTube, YouTube Music and Deezer playlists, and Deezer or Apple Music albums. Up to 500 songs.'
+              'YouTube, YouTube Music and Deezer playlists, and Deezer or Apple Music albums, of any size.'
             )}
           </p>
         </div>
@@ -375,7 +375,7 @@ function RowsForm({ playlistId, parsed, provider }: { playlistId: string | null;
       {parsed.skipped || parsed.overLimit ? (
         <p className="text-sm text-haze">
           {parsed.skipped ? `${parsed.skipped} ${parsed.skipped === 1 ? 'line was' : 'lines were'} skipped (no artist, or not a song). ` : ''}
-          {parsed.overLimit ? `${parsed.overLimit} left out: a playlist holds up to ${MAX_IMPORT_TRACKS} songs.` : ''}
+          {parsed.overLimit ? `${parsed.overLimit} left out: a playlist holds up to ${MAX_IMPORT_TRACKS.toLocaleString('en-US')} songs.` : ''}
         </p>
       ) : null}
       {playlistId ? null : (

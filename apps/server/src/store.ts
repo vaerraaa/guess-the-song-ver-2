@@ -13,6 +13,11 @@ function check<T>(result: { data: T; error: { message: string } | null }, what: 
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
+/** Supabase's per-request row cap. */
+const POOL_PAGE = 1000;
+/** Matches the playlist safety ceiling (MAX_IMPORT_TRACKS in @gts/core). */
+const MAX_POOL = 10_000;
+
 export function createSupabaseStore(db: SupabaseClient): GameStore {
   return {
     async loadRoom(code) {
@@ -60,17 +65,26 @@ export function createSupabaseStore(db: SupabaseClient): GameStore {
     },
 
     async loadSongPool(playlistId) {
-      const rows = check(
-        await db
-          .from('playlist_tracks')
-          .select(
-            'song:songs(id, title, artist, album, artwork_url, genre, release_year, aliases, audio_matches(provider, provider_track_id, storefront, preview_url, status))',
-          )
-          .eq('playlist_id', playlistId)
-          .eq('status', 'playable')
-          .limit(2000),
-        'load songs',
-      ) as unknown as {
+      // Supabase returns at most 1,000 rows per request, so a big playlist loads page by page
+      // (ordered by id, so pages never overlap or skip).
+      const rows: unknown[] = [];
+      for (let from = 0; ; from += POOL_PAGE) {
+        const page = check(
+          await db
+            .from('playlist_tracks')
+            .select(
+              'song:songs(id, title, artist, album, artwork_url, genre, release_year, aliases, audio_matches(provider, provider_track_id, storefront, preview_url, status))',
+            )
+            .eq('playlist_id', playlistId)
+            .eq('status', 'playable')
+            .order('id')
+            .range(from, from + POOL_PAGE - 1),
+          'load songs',
+        ) as unknown[];
+        rows.push(...page);
+        if (page.length < POOL_PAGE || rows.length >= MAX_POOL) break;
+      }
+      const songs = rows as {
         song: {
           id: string;
           title: string;
@@ -84,7 +98,7 @@ export function createSupabaseStore(db: SupabaseClient): GameStore {
         } | null;
       }[];
       const pool: PoolSong[] = [];
-      for (const { song } of rows) {
+      for (const { song } of songs) {
         if (!song) continue;
         const match = song.audio_matches.find((m) => m.status === 'accepted');
         pool.push({
