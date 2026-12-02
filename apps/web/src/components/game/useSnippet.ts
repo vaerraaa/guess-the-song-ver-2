@@ -3,8 +3,10 @@ import type { QuestionView } from '@gts/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 const VOLUME_KEY = 'gts-volume';
-/** Crossfade between one round's song and the next. */
+/** A quick fade, used when a song has to make way at once (a new clip starting, the game ending). */
 const FADE_MS = 450;
+/** The gentle fade at the end of a round: the outgoing song winds down over this long. */
+const OUTRO_MS = 3_000;
 /** A valid, empty WAV: lets a tap "unlock" an element on phones before it has a real clip. */
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 
@@ -21,16 +23,22 @@ export interface SnippetOptions {
    * Then the song keeps playing until the next round's clip takes over.
    */
   unlimited: boolean;
+  /**
+   * Server time by which the song now playing should have faded to silence: when the next clip
+   * starts (or the final scores appear). It winds down over the last OUTRO_MS before that, so the
+   * next clip comes in on its own at full volume. Null while there's nothing to wind down.
+   */
+  fadeOutBy: number | null;
 }
 
 /**
  * Plays each round's clip in sync with the server clock. Rounds alternate between two audio
- * elements: the next clip buffers on one while the current song carries on on the other, and the
- * two crossfade when the new round starts. A player who arrives late, or whose audio was slow,
+ * elements: the next clip buffers on one while the current song carries on on the other. The
+ * outgoing song fades out just before the new round starts. A player who arrives late, or whose audio was slow,
  * hears the song from where everyone else is, so the answer timer stays fair. Previews stream
  * straight from the provider; nothing is downloaded or stored.
  */
-export function useSnippet(question: QuestionView | null, serverNow: () => number, { unlimited }: SnippetOptions) {
+export function useSnippet(question: QuestionView | null, serverNow: () => number, { unlimited, fadeOutBy }: SnippetOptions) {
   const els = useRef<HTMLAudioElement[]>([]);
   const volumeRef = useRef(0.8);
   const unlimitedRef = useRef(unlimited);
@@ -57,7 +65,9 @@ export function useSnippet(question: QuestionView | null, serverNow: () => numbe
       const started = performance.now();
       const handle = setInterval(() => {
         const t = Math.min(1, (performance.now() - started) / ms);
-        el.volume = from * (1 - t);
+        // Squared, not straight: ears hear loudness on a log scale, so a straight ramp seems to
+        // hold and then drop away at the end. This one sounds like an even wind-down.
+        el.volume = from * (1 - t) ** 2;
         if (t >= 1) {
           stopFade(el);
           el.pause();
@@ -161,8 +171,9 @@ export function useSnippet(question: QuestionView | null, serverNow: () => numbe
     }
   }, [current, url, position, stopFade]);
 
-  // Each round: buffer its clip, then at its start fade the last song out and this one in. The
-  // song isn't stopped when the round ends; the next round's start (or the game's end) does that.
+  // Each round: buffer its clip, then start it on time. The song isn't stopped when the round
+  // ends; it winds down before the next round (below). If it's somehow still going when the new
+  // clip starts, it makes way with a quick fade.
   useEffect(() => {
     const el = current();
     const other = els.current[(number + 1) % 2];
@@ -234,6 +245,22 @@ export function useSnippet(question: QuestionView | null, serverNow: () => numbe
     );
     return () => clearTimeout(stop);
   }, [unlimited, number, url, startsAt, snippetSec, serverNow, current, tryPlay, fadeOut]);
+
+  // The end of a round: the song fades out over OUTRO_MS so it's silent just as the next clip
+  // starts. It begins during the reveal, so it carries on after the next round's view arrives.
+  useEffect(() => {
+    if (fadeOutBy === null) return;
+    const el = current();
+    if (!el || el.dataset.round !== String(number)) return;
+    const timer = setTimeout(
+      () => {
+        const left = fadeOutBy - serverNow();
+        if (left > 50) fadeOut(el, left);
+      },
+      Math.max(0, fadeOutBy - OUTRO_MS - serverNow()),
+    );
+    return () => clearTimeout(timer);
+  }, [fadeOutBy, number, current, serverNow, fadeOut]);
 
   const setVolume = useCallback((v: number) => {
     const clamped = Math.min(1, Math.max(0, v));

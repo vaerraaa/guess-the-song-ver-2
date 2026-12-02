@@ -1,5 +1,5 @@
 'use client';
-import { type GameView, type PlayerView, type QuestionView, REVEAL_MS } from '@gts/core';
+import { type GameView, type PlayerView, type QuestionView, REVEAL_MS, ROUND_LEAD_IN_MS } from '@gts/core';
 import { Check, Crown, Headphones, LogOut, Play, Volume1, Volume2, VolumeX, WifiOff, X } from 'lucide-react';
 import Link from 'next/link';
 import { type CSSProperties, type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -28,7 +28,11 @@ export function GameStage({ userId, leaveAction }: { userId: string; leaveAction
   // The audio lives here, above the round and final screens, so the last song can fade out
   // gently when the results appear instead of cutting off.
   const answered = Boolean(view?.you.answer) || !view?.you.playerId;
-  const snippet = useSnippet(view?.question ?? null, serverNow, { unlimited: view?.phase !== 'question' || answered });
+  // During the reveal the song winds down so it's silent as the next clip starts (the reveal's end
+  // plus the short lead-in), or, after the last round, as the final scores appear.
+  const fadeOutBy =
+    view?.phase === 'reveal' && view.phaseEndsAt !== null ? view.phaseEndsAt + (view.round >= view.totalRounds ? 0 : ROUND_LEAD_IN_MS) : null;
+  const snippet = useSnippet(view?.question ?? null, serverNow, { unlimited: view?.phase !== 'question' || answered, fadeOutBy });
   if (!view) return null;
   const isHost = view.hostUserId === userId;
 
