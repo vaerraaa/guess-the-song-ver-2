@@ -2,7 +2,7 @@ import { ANSWER_FORMAT_INFO, MODES, ROOM_LIMITS, parseRoomCode } from '@gts/core
 import { Check, Crown, LogOut, UserX } from 'lucide-react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { Suspense } from 'react';
+import { type CSSProperties, Suspense } from 'react';
 import { leaveRoomAction, lobbyAction, updateRoomAction } from '@/app/actions/rooms';
 import { Avatar } from '@/components/Avatar';
 import { GameSettingsForm } from '@/components/GameSettingsForm';
@@ -112,8 +112,12 @@ async function Lobby({ params }: { params: PageProps<'/room/[code]'>['params'] }
               </span>
             </div>
             <ul className="space-y-1">
-              {room.players.map((p) => (
-                <li key={p.id} className="flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-white/[0.03]">
+              {room.players.map((p, i) => (
+                <li
+                  key={p.id}
+                  className="pop-in flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-white/[0.03]"
+                  style={{ '--i': i } as CSSProperties}
+                >
                   <Avatar name={p.displayName} color={p.avatarColor} size={36} />
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5 truncate font-semibold">

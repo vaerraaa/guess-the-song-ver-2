@@ -6,10 +6,14 @@ import type { RoomSettings } from './rooms.ts';
 
 export const PROTOCOL_VERSION = 1;
 
-/** Lead-in before each clip, so every browser has the audio buffered when it starts. */
-export const ROUND_LEAD_IN_MS = 3_000;
-/** Longer lead-in before the first round. */
-export const FIRST_ROUND_LEAD_IN_MS = 5_000;
+/**
+ * A short gap before each clip, so every browser has the new round and its audio buffered when
+ * it starts. There's no visible countdown: the last song keeps playing through it while the new
+ * answers animate in.
+ */
+export const ROUND_LEAD_IN_MS = 1_200;
+/** A little longer before the first round, when nobody has any audio loaded yet. */
+export const FIRST_ROUND_LEAD_IN_MS = 2_000;
 /** How long the answer and scores stay on screen between rounds. */
 export const REVEAL_MS = 6_000;
 /** Answers that arrive this soon after the deadline still count (network delay). */

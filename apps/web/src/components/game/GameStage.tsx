@@ -1,13 +1,14 @@
 'use client';
-import type { GameView, PlayerView, QuestionView } from '@gts/core';
+import { type GameView, type PlayerView, type QuestionView, REVEAL_MS } from '@gts/core';
 import { Check, Crown, Headphones, LogOut, Play, Volume1, Volume2, VolumeX, WifiOff, X } from 'lucide-react';
 import Link from 'next/link';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type CSSProperties, type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar } from '@/components/Avatar';
 import { useGame } from './GameRoom';
 import { type SnippetState, useSnippet } from './useSnippet';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
+type Snippet = ReturnType<typeof useSnippet>;
 
 /** Re-renders every `ms` with the current server time. */
 function useServerClock(serverNow: () => number, ms = 200) {
@@ -19,9 +20,15 @@ function useServerClock(serverNow: () => number, ms = 200) {
   return now;
 }
 
+const prefersReducedMotion = () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 export function GameStage({ userId, leaveAction }: { userId: string; leaveAction: () => Promise<void> }) {
   const { view, status, serverNow } = useGame();
   const now = useServerClock(serverNow);
+  // The audio lives here, above the round and final screens, so the last song can fade out
+  // gently when the results appear instead of cutting off.
+  const answered = Boolean(view?.you.answer) || !view?.you.playerId;
+  const snippet = useSnippet(view?.question ?? null, serverNow, { unlimited: view?.phase !== 'question' || answered });
   if (!view) return null;
   const isHost = view.hostUserId === userId;
 
@@ -38,7 +45,7 @@ export function GameStage({ userId, leaveAction }: { userId: string; leaveAction
         <FinalScreen view={view} isHost={isHost} leaveAction={leaveAction} />
       ) : (
         <div className="grid gap-6 lg:grid-cols-[1fr_20rem] lg:items-start">
-          <RoundPanel view={view} now={now} />
+          <RoundPanel view={view} now={now} snippet={snippet} answered={answered} />
           <Scoreboard view={view} userId={userId} leaveAction={leaveAction} />
         </div>
       )}
@@ -48,44 +55,63 @@ export function GameStage({ userId, leaveAction }: { userId: string; leaveAction
 
 // ---- a round ---------------------------------------------------------------------------------
 
-function RoundPanel({ view, now }: { view: GameView; now: number }) {
+/**
+ * A bar that empties from `from` to `to` (server time). The browser animates it, so it moves
+ * smoothly; the offset is worked out once, when it appears, from the server clock.
+ */
+function DrainBar({ from, to, className }: { from: number; to: number; className: string }) {
   const { serverNow } = useGame();
-  const q = view.question;
-  const revealing = view.phase === 'reveal';
-  const snippet = useSnippet(q, serverNow, view.phase === 'question');
-  if (!q) return null;
+  const [style] = useState(() => ({ '--dur': `${Math.max(1, to - from)}ms`, '--delay': `${from - serverNow()}ms` }) as CSSProperties);
+  return <div className={`drain-bar ${className}`} style={style} />;
+}
 
+function RoundPanel({ view, now, snippet, answered }: { view: GameView; now: number; snippet: Snippet; answered: boolean }) {
+  const q = view.question;
+  if (!q) return null;
+  const revealing = view.phase === 'reveal';
   const beforeStart = now < q.startsAt;
-  const total = q.endsAt - q.startsAt;
   const left = Math.max(0, q.endsAt - Math.max(now, q.startsAt));
-  const nextIn = Math.max(0, Math.ceil(((view.phaseEndsAt ?? now) - now) / 1000));
+  const revealEnds = view.phaseEndsAt ?? now;
 
   return (
     <section aria-labelledby="round-title" className="panel overflow-hidden">
-      <div className="h-1.5 bg-plum-line/60" aria-hidden>
-        <div
-          className={`h-full transition-[width] duration-200 ease-linear ${revealing ? 'bg-plum-line' : left / total < 0.25 ? 'bg-coral' : 'bg-amber'}`}
-          style={{ width: `${revealing ? 0 : beforeStart ? 100 : (left / total) * 100}%` }}
-        />
+      <div className="h-1.5 overflow-hidden bg-plum-line/60" aria-hidden>
+        {revealing ? (
+          <DrainBar key={`reveal-${q.number}`} from={revealEnds - REVEAL_MS} to={revealEnds} className="bg-violet/70" />
+        ) : (
+          <DrainBar key={`round-${q.number}`} from={q.startsAt} to={q.endsAt} className="drain-round bg-amber" />
+        )}
       </div>
 
       <div className="space-y-6 p-5 sm:p-7">
         <header className="flex items-baseline justify-between gap-4">
-          <div>
+          <div key={q.number} className="rise">
             <h1 id="round-title" className="text-2xl font-extrabold sm:text-3xl">
               Round {q.number} <span className="text-haze">of {view.totalRounds}</span>
             </h1>
             {view.playlistTitle ? <p className="text-sm text-dim">{view.playlistTitle}</p> : null}
           </div>
-          <p className="font-display text-3xl font-extrabold tabular-nums" aria-label={revealing ? undefined : `${Math.ceil(left / 1000)} seconds left`}>
-            {revealing ? '' : beforeStart ? '' : Math.ceil(left / 1000)}
+          <p
+            className={`font-display text-3xl font-extrabold tabular-nums transition-colors duration-300 ${left < (q.endsAt - q.startsAt) / 4 ? 'text-coral' : ''}`}
+            aria-label={revealing || beforeStart ? undefined : `${Math.ceil(left / 1000)} seconds left`}
+          >
+            {revealing || beforeStart ? '' : Math.ceil(left / 1000)}
           </p>
         </header>
 
         {revealing && view.reveal ? (
-          <RevealCard view={view} nextIn={nextIn} />
+          <>
+            <RevealCard key={q.number} view={view} />
+            <NowPlaying snippet={snippet} />
+          </>
         ) : (
-          <Listening beforeStart={beforeStart} countdown={Math.ceil((q.startsAt - now) / 1000)} snippet={snippet} clipOver={now >= q.startsAt + q.audio.snippetSec * 1000} />
+          <Listening
+            first={q.number === 1}
+            beforeStart={beforeStart}
+            answered={answered}
+            snippet={snippet}
+            clipOver={!answered && now >= q.startsAt + q.audio.snippetSec * 1000}
+          />
         )}
 
         <AnswerArea view={view} q={q} locked={beforeStart || revealing} />
@@ -95,31 +121,37 @@ function RoundPanel({ view, now }: { view: GameView; now: number }) {
 }
 
 function Listening({
+  first,
   beforeStart,
-  countdown,
+  answered,
   snippet,
   clipOver,
 }: {
+  first: boolean;
   beforeStart: boolean;
-  countdown: number;
-  snippet: ReturnType<typeof useSnippet>;
+  answered: boolean;
+  snippet: Snippet;
   clipOver: boolean;
 }) {
+  // The moment between rounds: no countdown, the bars just breathe while the next clip loads.
   if (beforeStart) {
     return (
-      <div className="flex flex-col items-center gap-4 py-6" role="status" aria-live="polite">
-        <span className="key key-lg" aria-hidden>
-          {Math.max(1, countdown)}
-        </span>
-        <p className="text-haze">Get ready. The clip starts in {Math.max(1, countdown)}.</p>
+      <div className="flex flex-col items-center gap-4 py-4" role="status" aria-live="polite">
+        <Equalizer mode="idle" />
+        <p className="text-haze">{first ? 'Here comes the first song…' : 'Next song…'}</p>
       </div>
     );
   }
+  const message = clipOver
+    ? 'Clip over. Last chance to answer.'
+    : answered && snippet.state === 'playing'
+      ? 'Locked in. Enjoy the rest of the song.'
+      : snippetMessage(snippet.state);
   return (
     <div className="flex flex-col items-center gap-4 py-4">
-      <Equalizer playing={snippet.state === 'playing' && !clipOver} />
+      <Equalizer mode={snippet.state === 'playing' && !clipOver ? 'on' : 'off'} />
       <p className="text-haze" role="status" aria-live="polite">
-        {clipOver ? 'Clip over. Last chance to answer.' : snippetMessage(snippet.state)}
+        {message}
       </p>
       <div className="flex flex-wrap items-center justify-center gap-3">
         {snippet.state === 'blocked' && !clipOver ? (
@@ -129,6 +161,24 @@ function Listening({
         ) : null}
         <VolumeControl volume={snippet.volume} onChange={snippet.setVolume} />
       </div>
+    </div>
+  );
+}
+
+/** Under the reveal: the song keeps going until the next round starts. */
+function NowPlaying({ snippet }: { snippet: Snippet }) {
+  return (
+    <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 sm:justify-start">
+      <span className="flex items-center gap-2 text-sm text-haze">
+        <Equalizer mode={snippet.state === 'playing' ? 'on' : 'off'} small />
+        {snippet.state === 'playing' ? 'Still playing' : snippet.state === 'blocked' ? 'Sound paused' : ''}
+      </span>
+      {snippet.state === 'blocked' ? (
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => void snippet.resume()}>
+          <Play aria-hidden className="size-4" /> Play the song
+        </button>
+      ) : null}
+      <VolumeControl volume={snippet.volume} onChange={snippet.setVolume} />
     </div>
   );
 }
@@ -148,11 +198,12 @@ function snippetMessage(state: SnippetState): string {
   }
 }
 
-function Equalizer({ playing }: { playing: boolean }) {
+function Equalizer({ mode, small = false }: { mode: 'on' | 'off' | 'idle'; small?: boolean }) {
+  const bars = small ? 4 : 7;
   return (
-    <div className={`eq ${playing ? 'eq-on' : ''}`} aria-hidden>
-      {Array.from({ length: 7 }, (_, i) => (
-        <span key={i} style={{ animationDelay: `${(i * 137) % 600}ms` }} />
+    <div className={`eq ${small ? 'eq-sm' : ''} ${mode === 'on' ? 'eq-on' : mode === 'idle' ? 'eq-idle' : ''}`} aria-hidden>
+      {Array.from({ length: bars }, (_, i) => (
+        <span key={i} style={{ animationDelay: mode === 'on' ? `${(i * 137) % 600}ms` : undefined, '--i': i } as CSSProperties} />
       ))}
     </div>
   );
@@ -178,11 +229,7 @@ function VolumeControl({ volume, onChange }: { volume: number; onChange: (v: num
 }
 
 function AnswerArea({ view, q, locked }: { view: GameView; q: QuestionView; locked: boolean }) {
-  return q.format === 'choice' && q.options ? (
-    <ChoiceAnswers view={view} q={q} locked={locked} />
-  ) : (
-    <TypedAnswer view={view} q={q} locked={locked} />
-  );
+  return q.format === 'choice' && q.options ? <ChoiceAnswers view={view} q={q} locked={locked} /> : <TypedAnswer view={view} q={q} locked={locked} />;
 }
 
 function ChoiceAnswers({ view, q, locked }: { view: GameView; q: QuestionView; locked: boolean }) {
@@ -214,18 +261,10 @@ function ChoiceAnswers({ view, q, locked }: { view: GameView; q: QuestionView; l
         {q.options!.map((o, i) => {
           const isCorrect = correct === i;
           const isMine = chosen === i;
-          const tone =
-            correct !== undefined
-              ? isCorrect
-                ? 'answer-right'
-                : isMine
-                  ? 'answer-wrong'
-                  : 'opacity-50'
-              : isMine
-                ? 'answer-picked'
-                : '';
+          const tone = correct !== undefined ? (isCorrect ? 'answer-right' : isMine ? 'answer-wrong' : 'opacity-40') : isMine ? 'answer-picked' : '';
           return (
-            <li key={i}>
+            // Keyed by round, so each round's answers are dealt in afresh.
+            <li key={`${q.number}-${i}`} className="deal-in" style={{ '--i': i } as CSSProperties}>
               <button
                 type="button"
                 className={`answer ${tone}`}
@@ -241,15 +280,19 @@ function ChoiceAnswers({ view, q, locked }: { view: GameView; q: QuestionView; l
                   <span className="block truncate font-semibold">{o.title}</span>
                   <span className="block truncate text-sm text-haze">{o.artist}</span>
                 </span>
-                {correct !== undefined && isCorrect ? <Check aria-label="Right answer" className="size-5 shrink-0 text-mint" /> : null}
-                {correct !== undefined && isMine && !isCorrect ? <X aria-label="Your answer" className="size-5 shrink-0 text-coral" /> : null}
+                {correct !== undefined && isCorrect ? <Check aria-label="Right answer" className="pop-in size-5 shrink-0 text-mint" /> : null}
+                {correct !== undefined && isMine && !isCorrect ? <X aria-label="Your answer" className="pop-in size-5 shrink-0 text-coral" /> : null}
               </button>
             </li>
           );
         })}
       </ul>
       <p className="min-h-5 text-sm text-dim" aria-live="polite">
-        {correct === undefined && chosen !== undefined ? 'Locked in. Waiting for the others…' : !locked && chosen === undefined ? 'Press 1 to 4, or tap an answer.' : ''}
+        {correct === undefined && chosen !== undefined
+          ? 'Locked in. Waiting for the others…'
+          : !locked && chosen === undefined
+            ? 'Press 1 to 4, or tap an answer.'
+            : ''}
       </p>
     </div>
   );
@@ -276,7 +319,7 @@ function TypedAnswer({ view, q, locked }: { view: GameView; q: QuestionView; loc
   if (guess !== undefined) {
     const result = view.you.result;
     return (
-      <p className="rounded-xl bg-white/[0.04] px-4 py-3" aria-live="polite">
+      <p className="pop-in rounded-xl bg-white/[0.04] px-4 py-3" aria-live="polite">
         You said <strong className="font-semibold">“{guess}”</strong>
         {revealed && result ? (
           <span className={result.correct ? 'text-mint' : 'text-coral'}>{result.correct ? '. Close enough!' : '. Not this time.'}</span>
@@ -289,14 +332,14 @@ function TypedAnswer({ view, q, locked }: { view: GameView; q: QuestionView; loc
   if (revealed) return <p className="text-sm text-dim">You didn’t answer this round.</p>;
 
   return (
-    <form onSubmit={submit} className="flex gap-2">
+    <form key={q.number} onSubmit={submit} className="rise flex gap-2">
       <label htmlFor="guess" className="sr-only">
         Song title
       </label>
       <input
         id="guess"
         className="input flex-1 text-lg"
-        placeholder={locked ? 'Get ready…' : 'Type the song title'}
+        placeholder="Type the song title"
         autoComplete="off"
         autoCorrect="off"
         spellCheck={false}
@@ -315,7 +358,7 @@ function TypedAnswer({ view, q, locked }: { view: GameView; q: QuestionView; loc
   );
 }
 
-function RevealCard({ view, nextIn }: { view: GameView; nextIn: number }) {
+function RevealCard({ view }: { view: GameView }) {
   const r = view.reveal!;
   const result = view.you.result;
   const last = view.round >= view.totalRounds;
@@ -323,24 +366,24 @@ function RevealCard({ view, nextIn }: { view: GameView; nextIn: number }) {
     <div className="flex flex-col items-center gap-5 py-2 text-center sm:flex-row sm:text-left" role="status" aria-live="polite">
       {r.artworkUrl ? (
         // eslint-disable-next-line @next/next/no-img-element -- artwork from the preview provider's CDN
-        <img src={r.artworkUrl} alt="" width={112} height={112} className="size-28 shrink-0 rounded-2xl object-cover shadow-lg" />
+        <img src={r.artworkUrl} alt="" width={112} height={112} className="reveal-art size-28 shrink-0 rounded-2xl object-cover shadow-lg" />
       ) : (
-        <span className="grid size-28 shrink-0 place-items-center rounded-2xl bg-plum-raised">
+        <span className="reveal-art grid size-28 shrink-0 place-items-center rounded-2xl bg-plum-raised">
           <Headphones aria-hidden className="size-10 text-dim" />
         </span>
       )}
-      <div className="min-w-0 flex-1 space-y-1">
+      <div className="rise min-w-0 flex-1 space-y-1" style={{ '--delay': '90ms' } as CSSProperties}>
         <p className="text-sm text-haze">It was</p>
         <p className="font-display text-2xl leading-tight font-extrabold sm:text-3xl">{r.title}</p>
         <p className="text-haze">by {r.artist}</p>
       </div>
       <div className="shrink-0 space-y-1 sm:text-right">
         {result ? (
-          <p className={`font-display text-3xl font-extrabold ${result.correct ? 'text-mint' : 'text-coral'}`}>
+          <p className={`points-pop font-display text-3xl font-extrabold ${result.correct ? 'text-mint' : 'text-coral'}`}>
             {result.correct ? `+${result.points}` : 'Missed'}
           </p>
         ) : null}
-        <p className="text-sm text-dim">{last ? `Final scores in ${nextIn}` : `Next round in ${nextIn}`}</p>
+        <p className="text-sm text-dim">{last ? 'Final scores coming up' : 'Next round coming up'}</p>
       </div>
     </div>
   );
@@ -348,10 +391,62 @@ function RevealCard({ view, nextIn }: { view: GameView; nextIn: number }) {
 
 // ---- scoreboard ------------------------------------------------------------------------------
 
+/**
+ * Rows glide to their new places when the order changes (FLIP: measure, then animate from the
+ * old position). Keyed on the order, so it only runs when someone overtakes someone.
+ */
+function useFlip<T extends HTMLElement>(order: string) {
+  const ref = useRef<T>(null);
+  const tops = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    const list = ref.current;
+    if (!list) return;
+    const animate = !prefersReducedMotion();
+    const next = new Map<string, number>();
+    for (const child of Array.from(list.children) as HTMLElement[]) {
+      const id = child.dataset.flip;
+      if (!id) continue;
+      const top = child.offsetTop;
+      next.set(id, top);
+      const before = tops.current.get(id);
+      if (animate && before !== undefined && before !== top) {
+        child.animate([{ transform: `translateY(${before - top}px)` }, { transform: 'none' }], {
+          duration: 560,
+          easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
+        });
+      }
+    }
+    tops.current = next;
+  }, [order]);
+  return ref;
+}
+
+/** A number that counts up (or down) to its new value instead of jumping. */
+function AnimatedNumber({ value, className }: { value: number; className?: string }) {
+  const [shown, setShown] = useState(value);
+  const shownRef = useRef(value);
+  useEffect(() => {
+    const start = shownRef.current;
+    if (start === value) return;
+    const duration = prefersReducedMotion() ? 0 : 700;
+    const t0 = performance.now();
+    let raf = requestAnimationFrame(function step(t) {
+      const p = duration ? Math.min(1, (t - t0) / duration) : 1;
+      const n = Math.round(start + (value - start) * (1 - (1 - p) ** 3));
+      shownRef.current = n;
+      setShown(n);
+      if (p < 1) raf = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <span className={className}>{shown}</span>;
+}
+
 function Scoreboard({ view, userId, leaveAction }: { view: GameView; userId: string; leaveAction: () => Promise<void> }) {
   const revealing = view.phase === 'reveal';
   const answered = view.players.filter((p) => p.answered && p.active).length;
   const playing = view.players.filter((p) => p.active).length;
+  const list = useFlip<HTMLOListElement>(view.players.map((p) => p.id).join());
   return (
     <aside aria-labelledby="scores" className="panel p-5">
       <div className="mb-3 flex items-baseline justify-between">
@@ -364,7 +459,7 @@ function Scoreboard({ view, userId, leaveAction }: { view: GameView; userId: str
           </span>
         ) : null}
       </div>
-      <ol className="space-y-1">
+      <ol ref={list} className="space-y-1">
         {view.players.map((p, i) => (
           <ScoreRow key={p.id} p={p} place={i + 1} you={p.userId === userId} host={p.userId === view.hostUserId} revealing={revealing} />
         ))}
@@ -386,7 +481,10 @@ function Scoreboard({ view, userId, leaveAction }: { view: GameView; userId: str
 
 function ScoreRow({ p, place, you, host, revealing }: { p: PlayerView; place: number; you: boolean; host: boolean; revealing: boolean }) {
   return (
-    <li className={`flex items-center gap-3 rounded-xl px-2 py-2 ${you ? 'bg-white/[0.05]' : ''} ${p.active ? '' : 'opacity-50'}`}>
+    <li
+      data-flip={p.id}
+      className={`flex items-center gap-3 rounded-xl px-2 py-2 transition-colors duration-300 ${you ? 'bg-white/[0.05]' : ''} ${p.active ? '' : 'opacity-50'}`}
+    >
       <span className="w-5 text-right text-sm text-dim tabular-nums">{place}</span>
       <Avatar name={p.name} color={p.avatarColor} size={32} />
       <span className="min-w-0 flex-1">
@@ -396,22 +494,47 @@ function ScoreRow({ p, place, you, host, revealing }: { p: PlayerView; place: nu
           {you ? <span className="text-sm font-normal text-dim">(you)</span> : null}
         </span>
         <span className="block text-xs text-dim">
-          {!p.active ? 'Left the game' : !p.connected ? 'Reconnecting…' : p.streak >= 2 ? `${p.streak} in a row` : ' '}
+          {!p.active ? 'Left the game' : !p.connected ? 'Reconnecting…' : p.streak >= 2 ? `${p.streak} in a row` : ' '}
         </span>
       </span>
       {revealing && p.lastRound ? (
-        <span className={`text-sm font-semibold tabular-nums ${p.lastRound.correct ? 'text-mint' : 'text-dim'}`}>
+        <span className={`pop-in text-sm font-semibold tabular-nums ${p.lastRound.correct ? 'text-mint' : 'text-dim'}`}>
           {p.lastRound.correct ? `+${p.lastRound.points}` : '+0'}
         </span>
       ) : !revealing && p.answered ? (
-        <Check aria-label="Answered" className="size-4 text-mint" />
+        <Check aria-label="Answered" className="pop-in size-4 text-mint" />
       ) : null}
-      <span className="w-14 text-right font-display font-bold tabular-nums">{p.score}</span>
+      <AnimatedNumber value={p.score} className="w-14 text-right font-display font-bold tabular-nums" />
     </li>
   );
 }
 
 // ---- results ---------------------------------------------------------------------------------
+
+const CONFETTI_COLOURS = ['var(--color-amber)', 'var(--color-violet)', 'var(--color-mint)', 'var(--color-coral)', 'var(--color-paper)'];
+/** Fixed, pseudo-random pieces (the same on every render, so nothing shifts). */
+const CONFETTI = Array.from({ length: 40 }, (_, i) => {
+  const r = (n: number) => (Math.sin(i * 127.1 + n * 311.7) * 43758.5453) % 1;
+  const rand = (n: number) => Math.abs(r(n));
+  return {
+    '--left': `${(rand(1) * 100).toFixed(1)}%`,
+    '--x': `${((rand(2) - 0.5) * 30).toFixed(1)}vw`,
+    '--r': `${Math.round((rand(3) - 0.5) * 1440)}deg`,
+    '--t': `${(1.8 + rand(4) * 1.6).toFixed(2)}s`,
+    '--d': `${Math.round(rand(5) * 500)}ms`,
+    '--c': CONFETTI_COLOURS[i % CONFETTI_COLOURS.length],
+  } as CSSProperties;
+});
+
+function Confetti() {
+  return (
+    <div className="confetti" aria-hidden>
+      {CONFETTI.map((style, i) => (
+        <span key={i} style={style} />
+      ))}
+    </div>
+  );
+}
 
 function FinalScreen({ view, isHost, leaveAction }: { view: GameView; isHost: boolean; leaveAction: () => Promise<void> }) {
   const { send, error } = useGame();
@@ -422,9 +545,10 @@ function FinalScreen({ view, isHost, leaveAction }: { view: GameView; isHost: bo
 
   return (
     <section aria-labelledby="final-title" className="mx-auto max-w-3xl space-y-8">
+      {winners.length ? <Confetti /> : null}
       <div className="space-y-4 text-center">
-        <p className="text-haze">{view.playlistTitle ? `${view.playlistTitle}, ${view.totalRounds} rounds` : `${view.totalRounds} rounds`}</p>
-        <h1 id="final-title" className="text-4xl font-extrabold sm:text-5xl">
+        <p className="rise text-haze">{view.playlistTitle ? `${view.playlistTitle}, ${view.totalRounds} rounds` : `${view.totalRounds} rounds`}</p>
+        <h1 id="final-title" className="points-pop text-4xl font-extrabold sm:text-5xl">
           {winners.length === 0
             ? 'Nobody scored this time'
             : winners.length === 1
@@ -434,16 +558,20 @@ function FinalScreen({ view, isHost, leaveAction }: { view: GameView; isHost: bo
               : `It’s a tie: ${winners.map((w) => w.name).join(' and ')}`}
         </h1>
         {mine ? (
-          <p className="text-lg text-haze">
+          <p className="rise text-lg text-haze" style={{ '--delay': '250ms' } as CSSProperties}>
             You finished {ordinal(mine.rank)} with {mine.score} points, {mine.correct} of {view.totalRounds} right.
           </p>
         ) : null}
       </div>
 
       <ol className="panel divide-y divide-plum-line/70">
-        {standings.map((s) => (
-          <li key={s.playerId} className={`flex items-center gap-4 px-5 py-4 ${s.playerId === view.you.playerId ? 'bg-white/[0.04]' : ''}`}>
-            <span className={`key answer-key ${s.rank === 1 && s.won ? '' : 'key-empty'}`} aria-label={`${ordinal(s.rank)} place`}>
+        {standings.map((s, i) => (
+          <li
+            key={s.playerId}
+            className={`pop-in flex items-center gap-4 px-5 py-4 ${s.playerId === view.you.playerId ? 'bg-white/[0.04]' : ''}`}
+            style={{ '--i': i + 4 } as CSSProperties}
+          >
+            <span className={`key answer-key ${s.rank === 1 && s.won ? 'key-drop' : 'key-empty'}`} aria-label={`${ordinal(s.rank)} place`}>
               {s.rank}
             </span>
             <Avatar name={s.name} color={s.avatarColor} size={40} />
@@ -461,7 +589,7 @@ function FinalScreen({ view, isHost, leaveAction }: { view: GameView; isHost: bo
         ))}
       </ol>
 
-      <div className="flex flex-col items-center gap-3 sm:flex-row sm:justify-center">
+      <div className="rise flex flex-col items-center gap-3 sm:flex-row sm:justify-center" style={{ '--delay': '400ms' } as CSSProperties}>
         {isHost ? (
           <button
             type="button"
