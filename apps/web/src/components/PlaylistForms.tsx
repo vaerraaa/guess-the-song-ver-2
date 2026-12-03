@@ -1,7 +1,7 @@
 'use client';
 import { TEXT_LIMITS } from '@gts/core';
 import { Check, RotateCcw, Trash2, X } from 'lucide-react';
-import { useActionState, useEffect, useRef, useState } from 'react';
+import { useActionState, useEffect, useRef } from 'react';
 import {
   addTrackAction,
   createPlaylistAction,
@@ -15,6 +15,7 @@ import { EMPTY_FORM } from '@/lib/forms';
 import type { Visibility } from '@/lib/playlists';
 import { FormMessage } from './FormMessage';
 import { SubmitButton } from './SubmitButton';
+import { ConfirmDialog } from './ui/ConfirmDialog';
 
 export function NewPlaylistForm() {
   const [state, action] = useActionState(createPlaylistAction, EMPTY_FORM);
@@ -28,7 +29,7 @@ export function NewPlaylistForm() {
       </div>
       <div className="field">
         <label htmlFor="description" className="field-label">
-          Description <span className="font-normal text-dim">(optional)</span>
+          Description <span className="font-normal text-muted">(optional)</span>
         </label>
         <textarea id="description" name="description" rows={3} maxLength={TEXT_LIMITS.playlistDescription} className="input" defaultValue={state.values?.description} />
       </div>
@@ -64,8 +65,8 @@ export function EditPlaylistForm({ id, title, description, visibility }: { id: s
               ['public', 'Everyone'],
             ] as const
           ).map(([value, label]) => (
-            <label key={value} className="flex cursor-pointer items-center gap-2 rounded-xl border border-plum-line px-3 py-2.5 text-sm has-[:checked]:border-violet has-[:checked]:bg-violet/10">
-              <input type="radio" name="visibility" value={value} defaultChecked={visibility === value} className="accent-violet" />
+            <label key={value} className="option-card items-center px-3.5 py-3 text-sm font-semibold">
+              <input type="radio" name="visibility" value={value} defaultChecked={visibility === value} className="accent-lime" />
               {label}
             </label>
           ))}
@@ -115,7 +116,7 @@ export function AddTrackForm({ playlistId }: { playlistId: string }) {
 export function RemoveTrackButton({ playlistId, trackId, title }: { playlistId: string; trackId: string; title: string }) {
   return (
     <form action={removeTrackAction.bind(null, playlistId, trackId)}>
-      <button type="submit" className="btn btn-ghost btn-sm px-2" aria-label={`Remove ${title}`} title="Remove from playlist">
+      <button type="submit" className="btn btn-ghost btn-sm btn-icon hover:text-danger" aria-label={`Remove ${title}`} title="Remove from playlist">
         <X aria-hidden className="size-4" />
       </button>
     </form>
@@ -127,13 +128,14 @@ export function ReviewButtons({ playlistId, trackId, title }: { playlistId: stri
   return (
     <div className="flex gap-1.5" role="group" aria-label={`Is the preview right for ${title}?`}>
       <form action={reviewTrackAction.bind(null, playlistId, trackId, true)}>
-        <SubmitButton className="btn btn-secondary btn-sm" pendingText="Saving…">
+        <SubmitButton className="btn btn-primary btn-sm" pendingText="Saving…">
           <Check aria-hidden className="size-4" />
           Use it
         </SubmitButton>
       </form>
       <form action={reviewTrackAction.bind(null, playlistId, trackId, false)}>
-        <SubmitButton className="btn btn-ghost btn-sm" pendingText="Saving…">
+        <SubmitButton className="btn btn-secondary btn-sm" pendingText="Saving…">
+          <X aria-hidden className="size-4" />
           Not it
         </SubmitButton>
       </form>
@@ -144,33 +146,32 @@ export function ReviewButtons({ playlistId, trackId, title }: { playlistId: stri
 export function RetryTrackButton({ playlistId, trackId, title }: { playlistId: string; trackId: string; title: string }) {
   return (
     <form action={retryTracksAction.bind(null, playlistId, trackId)}>
-      <button type="submit" className="btn btn-ghost btn-sm px-2" aria-label={`Look again for ${title}`} title="Look again">
+      <button type="submit" className="btn btn-ghost btn-sm btn-icon" aria-label={`Look again for ${title}`} title="Look again">
         <RotateCcw aria-hidden className="size-4" />
       </button>
     </form>
   );
 }
 
-/** Two-step delete: the first click asks, the second deletes. */
+/** Delete, after a confirmation dialog. */
 export function DeletePlaylistButton({ id, title }: { id: string; title: string }) {
-  const [armed, setArmed] = useState(false);
-  if (!armed) {
-    return (
-      <button type="button" className="btn btn-danger btn-sm" onClick={() => setArmed(true)}>
-        <Trash2 aria-hidden className="size-4" />
-        Delete playlist
-      </button>
-    );
-  }
   return (
-    <form action={deletePlaylistAction.bind(null, id)} className="flex flex-wrap items-center gap-2" role="group" aria-label="Confirm delete">
-      <span className="text-sm text-coral">Delete “{title}” and its song list? This can’t be undone.</span>
-      <SubmitButton className="btn btn-danger btn-sm" pendingText="Deleting…">
-        Delete
-      </SubmitButton>
-      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setArmed(false)} autoFocus>
-        Keep it
-      </button>
-    </form>
+    <ConfirmDialog
+      triggerClassName="btn btn-danger btn-sm"
+      trigger={
+        <>
+          <Trash2 aria-hidden className="size-4" />
+          Delete playlist
+        </>
+      }
+      title={`Delete “${title}”?`}
+      confirmLabel="Delete"
+      pendingText="Deleting…"
+      cancelLabel="Keep it"
+      action={deletePlaylistAction.bind(null, id)}
+      danger
+    >
+      Its song list goes too. This can’t be undone.
+    </ConfirmDialog>
   );
 }

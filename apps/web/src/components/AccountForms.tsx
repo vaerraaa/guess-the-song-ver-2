@@ -27,7 +27,7 @@ function Field({
         {...input}
       />
       {hint ? (
-        <p id={`${name}-hint`} className="text-sm text-dim">
+        <p id={`${name}-hint`} className="field-hint">
           {hint}
         </p>
       ) : null}
@@ -66,7 +66,7 @@ export function SignUpForm({ next, defaultUsername }: { next: string; defaultUse
       />
       <Field name="confirm" label="Password again" state={state} type="password" required minLength={8} autoComplete="new-password" />
       <FormMessage state={state} />
-      <SubmitButton pendingText="Creating…" className="btn btn-primary w-full sm:w-auto">
+      <SubmitButton pendingText="Creating…" className="btn btn-primary btn-lg w-full">
         Create account
       </SubmitButton>
     </form>
@@ -81,7 +81,7 @@ export function SignInForm({ next }: { next: string }) {
       <Field name="username" label="Username" state={state} required autoComplete="username" defaultValue={state.values?.username ?? ''} autoFocus />
       <Field name="password" label="Password" state={state} type="password" required autoComplete="current-password" />
       <FormMessage state={state} />
-      <SubmitButton pendingText="Signing in…" className="btn btn-primary w-full sm:w-auto">
+      <SubmitButton pendingText="Signing in…" className="btn btn-primary btn-lg w-full">
         Sign in
       </SubmitButton>
     </form>

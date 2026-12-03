@@ -10,23 +10,23 @@ export function SetupNotice() {
   const onVercel = process.env.VERCEL === '1';
   const names = (
     <>
-      <code className="text-paper">NEXT_PUBLIC_SUPABASE_URL</code>, <code className="text-paper">NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code> and{' '}
-      <code className="text-paper">SUPABASE_SECRET_KEY</code>
+      <code className="text-white">NEXT_PUBLIC_SUPABASE_URL</code>, <code className="text-white">NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code> and{' '}
+      <code className="text-white">SUPABASE_SECRET_KEY</code>
     </>
   );
   return (
-    <div className="panel flex gap-4 p-5">
-      <Database aria-hidden className="mt-0.5 size-5 shrink-0 text-amber" />
+    <div className="card flex gap-4 p-5">
+      <Database aria-hidden className="mt-0.5 size-5 shrink-0 text-warn" />
       <div className="space-y-1.5 text-sm">
-        <p className="font-semibold text-paper">Rooms and playlists need a Supabase project</p>
+        <p className="font-semibold text-white">Rooms and playlists need a Supabase project</p>
         {onVercel ? (
-          <p className="text-haze">
+          <p className="text-muted">
             This site was built without its Supabase settings. In Vercel, open the project’s Settings, then Environment Variables, and add {names} for
             Production. Then redeploy the latest deployment without the build cache, because these values are built into the site.
           </p>
         ) : (
-          <p className="text-haze">
-            Add {names} to <code className="text-paper">apps/web/.env.local</code>, then restart the dev server. The README explains where to find
+          <p className="text-muted">
+            Add {names} to <code className="text-white">apps/web/.env.local</code>, then restart the dev server. The README explains where to find
             them.
           </p>
         )}

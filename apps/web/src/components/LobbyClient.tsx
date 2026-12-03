@@ -65,15 +65,15 @@ export function InviteLink({ code }: { code: string }) {
         Invite link
       </label>
       <div className="flex gap-2">
-        <input id="invite" readOnly value={link} className="input min-w-0 flex-1 text-sm" onFocus={(e) => e.currentTarget.select()} />
-        <button type="button" onClick={copy} className="btn btn-secondary shrink-0" aria-live="polite">
-          {copied ? <Check aria-hidden className="size-4 text-mint" /> : <Copy aria-hidden className="size-4" />}
+        <input id="invite" readOnly value={link} className="input min-w-0 flex-1 text-sm text-muted" onFocus={(e) => e.currentTarget.select()} />
+        <button type="button" onClick={copy} className={`btn shrink-0 ${copied ? 'btn-secondary text-lime' : 'btn-primary'}`} aria-live="polite">
+          {copied ? <Check aria-hidden className="pop-in size-4" /> : <Copy aria-hidden className="size-4" />}
           {copied ? 'Copied' : 'Copy'}
         </button>
         {canShare ? (
           <button
             type="button"
-            className="btn btn-secondary shrink-0 px-3"
+            className="btn btn-secondary btn-icon w-11 shrink-0"
             aria-label="Share invite"
             onClick={() => navigator.share({ title: 'Join my Guess the Song game', text: `Room code ${code}`, url: link }).catch(() => {})}
           >

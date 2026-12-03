@@ -6,17 +6,19 @@ import { UserMenu, UserMenuFallback } from '@/components/UserMenu';
 // The signed-in area. The shell is static; the user menu streams in once the session is read.
 export default function AppLayout({ children }: LayoutProps<'/'>) {
   return (
-    <div className="min-h-dvh pb-24 md:pb-10">
-      <header className="sticky top-0 z-20 border-b border-plum-line/60 bg-night/80 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+    <div className="min-h-dvh pb-28 md:pb-16">
+      <header className="sticky top-0 z-20 border-b border-line/70 bg-ink/95">
+        <div className="mx-auto grid h-16 max-w-6xl grid-cols-[1fr_auto] items-center gap-4 px-4 sm:px-6 md:h-[4.5rem] md:grid-cols-[1fr_auto_1fr]">
           <Logo href="/dashboard" />
           <TopNav />
-          <Suspense fallback={<UserMenuFallback />}>
-            <UserMenu />
-          </Suspense>
+          <div className="flex justify-end">
+            <Suspense fallback={<UserMenuFallback />}>
+              <UserMenu />
+            </Suspense>
+          </div>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 sm:pt-10">{children}</main>
+      <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 sm:pt-12">{children}</main>
       <BottomNav />
     </div>
   );

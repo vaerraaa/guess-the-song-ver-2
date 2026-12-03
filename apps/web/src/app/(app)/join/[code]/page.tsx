@@ -8,6 +8,7 @@ import { JoinRoomForm, StartButton } from '@/components/JoinForms';
 import { PageSkeleton } from '@/components/PageHeader';
 import { RoomCode } from '@/components/RoomCode';
 import { SetupNotice } from '@/components/SetupNotice';
+import { Equalizer } from '@/components/ui/Equalizer';
 import { getCurrentUser } from '@/lib/auth';
 import { isSupabaseConfigured } from '@/lib/env';
 import { getRoomPreview, getRoomView } from '@/lib/rooms';
@@ -21,12 +22,14 @@ async function JoinRoom({ params }: { params: PageProps<'/join/[code]'>['params'
 
   if (!code || !preview) {
     return (
-      <div className="max-w-xl space-y-6">
-        <h1 className="text-3xl font-extrabold">That room isn’t open</h1>
-        <p className="text-haze">
-          No open room has the code {code ?? raw.toUpperCase()}. Check the code with your host; rooms close when everyone leaves.
+      <div className="mx-auto max-w-xl space-y-6">
+        <Equalizer mode="off" bars={10} height="2rem" barWidth="0.3rem" bottom color="var(--color-danger)" />
+        <h1 className="text-4xl font-bold sm:text-5xl">That room isn’t open</h1>
+        <p className="text-lg text-muted">
+          No open room has the code <strong className="font-display text-white">{code ?? raw.toUpperCase()}</strong>. Check the code with your host;
+          rooms close when everyone leaves.
         </p>
-        <div className="panel p-6">
+        <div className="card p-6 sm:p-8">
           <JoinCodeForm />
         </div>
       </div>
@@ -38,35 +41,39 @@ async function JoinRoom({ params }: { params: PageProps<'/join/[code]'>['params'
 
   const next = `/join/${code}`;
   return (
-    <div className="grid gap-8 lg:grid-cols-[1fr_1fr] lg:items-start">
-      <section className="space-y-6">
-        <p className="text-haze">
-          <strong className="text-paper">{preview.hostName}</strong> invited you to play
+    <div className="grid gap-10 lg:grid-cols-[1.1fr_1fr] lg:items-center">
+      <section className="space-y-7">
+        <p className="eyebrow">
+          <span className="pulse-dot" aria-hidden />
+          You’re invited
         </p>
+        <h1 className="text-4xl font-bold sm:text-5xl">
+          <span className="text-lime">{preview.hostName}</span> invited you to play
+        </h1>
         <RoomCode code={preview.code} size="lg" />
-        <ul className="space-y-2 text-haze">
+        <ul className="flex flex-wrap gap-2">
           {preview.playlistTitle ? (
-            <li className="flex items-center gap-2">
-              <ListMusic aria-hidden className="size-4 text-amber" /> {preview.playlistTitle}, {MODES[preview.settings.mode].name} mode,{' '}
+            <li className="chip px-3 py-1.5 text-sm text-white">
+              <ListMusic aria-hidden className="size-4 text-lime" /> {preview.playlistTitle}, {MODES[preview.settings.mode].name} mode,{' '}
               {preview.settings.rounds} rounds
             </li>
           ) : null}
-          <li className="flex items-center gap-2">
-            <Users aria-hidden className="size-4 text-amber" /> {preview.playerCount} {preview.playerCount === 1 ? 'player' : 'players'} in the room
+          <li className="chip px-3 py-1.5 text-sm text-white">
+            <Users aria-hidden className="size-4 text-lime" /> {preview.playerCount} {preview.playerCount === 1 ? 'player' : 'players'} in the room
           </li>
         </ul>
       </section>
 
-      <section className="panel p-6 sm:p-8">
+      <section className="card p-6 sm:p-8">
         {preview.full ? (
-          <p className="text-coral">This room is full. Ask the host to start another one.</p>
+          <p className="text-danger">This room is full. Ask the host to start another one.</p>
         ) : user ? (
           <JoinRoomForm code={preview.code} defaultName={user.username} />
         ) : (
           <div className="space-y-5">
-            <h2 className="text-xl font-bold">Ready to join?</h2>
+            <h2 className="text-2xl font-bold">Ready to join?</h2>
             <StartButton next={next} />
-            <p className="text-sm text-dim">No account needed. You’ll pick the name the others see on the next step.</p>
+            <p className="text-sm text-muted">No account needed. You’ll pick the name the others see on the next step.</p>
           </div>
         )}
       </section>

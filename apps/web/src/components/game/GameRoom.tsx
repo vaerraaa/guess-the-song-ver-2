@@ -2,6 +2,7 @@
 import { Loader2, Play } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { type ReactNode, createContext, use, useEffect, useRef, useState } from 'react';
+import { Equalizer } from '../ui/Equalizer';
 import { GameStage } from './GameStage';
 import { type GameConnection, useGameConnection } from './useGameConnection';
 
@@ -57,9 +58,13 @@ export function GameRoom({
 function Joining({ status, message }: { status: GameConnection['status']; message?: string }) {
   return (
     <div className="grid min-h-[50vh] place-items-center text-center" role="status">
-      <div className="space-y-3">
-        {status === 'failed' ? null : <Loader2 aria-hidden className="mx-auto size-8 animate-spin text-amber" />}
-        <p className="text-lg font-semibold">{status === 'failed' ? (message ?? 'Couldn’t join the game.') : 'Joining the game…'}</p>
+      <div className="flex max-w-sm flex-col items-center gap-4">
+        {status === 'failed' ? (
+          <Equalizer mode="off" bars={7} height="3rem" barWidth="0.4rem" bottom color="var(--color-danger)" />
+        ) : (
+          <Equalizer mode="idle" bars={7} height="3rem" barWidth="0.4rem" />
+        )}
+        <p className="font-display text-xl font-bold">{status === 'failed' ? (message ?? 'Couldn’t join the game.') : 'Joining the game…'}</p>
         {status === 'waking' ? <WakingNote /> : null}
       </div>
     </div>
@@ -67,7 +72,7 @@ function Joining({ status, message }: { status: GameConnection['status']; messag
 }
 
 function WakingNote() {
-  return <p className="text-sm text-haze">Waking up the game server. On the free plan this can take up to a minute after a quiet spell.</p>;
+  return <p className="text-sm text-muted">Waking up the game server. On the free plan this can take up to a minute after a quiet spell.</p>;
 }
 
 /** Shown on the host's lobby. Disabled until the game server is connected and everyone is ready. */
@@ -94,7 +99,7 @@ export function StartGameButton({ waitingFor }: { waitingFor: string[] }) {
     <div className="space-y-2">
       <button
         type="button"
-        className="btn btn-primary w-full"
+        className="btn btn-primary btn-lg w-full"
         disabled={disabled}
         aria-describedby="start-note"
         onClick={() => {
@@ -104,22 +109,22 @@ export function StartGameButton({ waitingFor }: { waitingFor: string[] }) {
           }
         }}
       >
-        {pending ? <Loader2 aria-hidden className="size-4 animate-spin" /> : <Play aria-hidden className="size-4" />}
+        {pending ? <Loader2 aria-hidden className="size-5 animate-spin" /> : <Play aria-hidden className="size-5 fill-current" />}
         {pending ? 'Starting…' : 'Start game'}
       </button>
       <div id="start-note" className="text-sm" aria-live="polite">
         {error && error.id === shownError && pendingSince === null ? (
-          <p className="text-coral">{error.message}</p>
+          <p className="text-danger">{error.message}</p>
         ) : status === 'waking' ? (
           <WakingNote />
         ) : status === 'connecting' || status === 'reconnecting' ? (
-          <p className="text-dim">Connecting to the game server…</p>
+          <p className="text-muted">Connecting to the game server…</p>
         ) : status === 'failed' ? (
-          <p className="text-coral">{error?.message ?? 'Couldn’t reach the game server. Reload the page.'}</p>
+          <p className="text-danger">{error?.message ?? 'Couldn’t reach the game server. Reload the page.'}</p>
         ) : waiting ? (
-          <p className="text-dim">{waiting}</p>
+          <p className="text-muted">{waiting}</p>
         ) : (
-          <p className="text-dim">Everyone’s ready.</p>
+          <p className="font-semibold text-lime">Everyone’s ready.</p>
         )}
       </div>
     </div>

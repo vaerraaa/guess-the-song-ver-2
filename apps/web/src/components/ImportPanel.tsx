@@ -40,7 +40,7 @@ export function ImportPanel({ playlistId, tabs, extra }: { playlistId: string | 
   const id = useId();
   return (
     <div className="space-y-5">
-      <div role="tablist" aria-label="How to add songs" className="flex flex-wrap gap-1 rounded-2xl bg-night/70 p-1 ring-1 ring-plum-line">
+      <div role="tablist" aria-label="How to add songs" className="segmented">
         {tabs.map((t) => {
           const Icon = TAB_INFO[t].icon;
           const selected = t === tab;
@@ -53,9 +53,7 @@ export function ImportPanel({ playlistId, tabs, extra }: { playlistId: string | 
               aria-selected={selected}
               aria-controls={`${id}-${t}-panel`}
               onClick={() => setTab(t)}
-              className={`flex min-h-10 flex-1 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold transition-colors ${
-                selected ? 'bg-plum-raised text-paper ring-1 ring-plum-line' : 'text-haze hover:text-paper'
-              }`}
+              className="segment"
             >
               <Icon aria-hidden className="size-4" />
               {TAB_INFO[t].label}
@@ -63,7 +61,7 @@ export function ImportPanel({ playlistId, tabs, extra }: { playlistId: string | 
           );
         })}
       </div>
-      <div role="tabpanel" id={`${id}-${tab}-panel`} aria-labelledby={`${id}-${tab}`}>
+      <div role="tabpanel" id={`${id}-${tab}-panel`} aria-labelledby={`${id}-${tab}`} key={tab} className="rise">
         {tab === 'link' ? <LinkImport playlistId={playlistId} /> : null}
         {tab === 'file' ? <FileImport playlistId={playlistId} /> : null}
         {tab === 'list' ? <ListImport playlistId={playlistId} /> : null}
@@ -128,12 +126,12 @@ function LinkImport({ playlistId }: { playlistId: string | null }) {
           <p id="import-url-hint" className="field-hint" aria-live="polite">
             {info && info.ok ? (
               <>
-                <span className="font-semibold text-mint">{info.label}.</span> {info.note}
+                <span className="font-semibold text-lime">{info.label}.</span> {info.note}
               </>
             ) : link?.kind === 'invalid' ? (
               'That doesn’t look like a link yet.'
             ) : link?.kind === 'unsupported' ? (
-              <span className="text-coral">{info?.label}</span>
+              <span className="text-danger">{info?.label}</span>
             ) : (
               'YouTube, YouTube Music and Deezer playlists, and Deezer or Apple Music albums, of any size.'
             )}
@@ -151,9 +149,9 @@ function LinkImport({ playlistId }: { playlistId: string | null }) {
 
 function HelpCard({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="space-y-3 rounded-2xl border border-amber/30 bg-amber/5 p-5 text-sm leading-relaxed text-haze">
-      <h3 className="flex items-center gap-2 text-base font-bold text-paper">
-        <CircleAlert aria-hidden className="size-4 text-amber" />
+    <section className="space-y-3 rounded-2xl bg-warn/[0.06] p-5 text-sm leading-relaxed text-muted ring-1 ring-warn/25">
+      <h3 className="flex items-center gap-2 text-base font-bold text-white">
+        <CircleAlert aria-hidden className="size-4 text-warn" />
         {title}
       </h3>
       {children}
@@ -170,16 +168,16 @@ export function SpotifyHelp() {
       </p>
       <ol className="list-decimal space-y-2 pl-5">
         <li>
-          <strong className="text-paper">Spotify’s own export.</strong> Go to your Spotify account’s Privacy page, choose <em>Download your data</em> and
+          <strong className="text-white">Spotify’s own export.</strong> Go to your Spotify account’s Privacy page, choose <em>Download your data</em> and
           request <em>Account data</em>. Spotify emails a zip, usually within a few days. Upload the <code>Playlist1.json</code> file from it in the{' '}
           <em>File</em> tab and pick the playlist.
         </li>
         <li>
-          <strong className="text-paper">A CSV file.</strong> Playlist-export tools that sign in with your own Spotify account, such as Exportify, save a
+          <strong className="text-white">A CSV file.</strong> Playlist-export tools that sign in with your own Spotify account, such as Exportify, save a
           playlist as a CSV you can upload in the <em>File</em> tab. They rely on Spotify’s rules too, so they may not always work.
         </li>
         <li>
-          <strong className="text-paper">A list.</strong> Type or paste the songs as “Title - Artist” lines in the <em>List</em> tab.
+          <strong className="text-white">A list.</strong> Type or paste the songs as “Title - Artist” lines in the <em>List</em> tab.
         </li>
       </ol>
     </HelpCard>
@@ -262,7 +260,7 @@ function FileImport({ playlistId }: { playlistId: string | null }) {
           id="import-file"
           type="file"
           accept=".csv,.tsv,.txt,.json,.xml,text/csv,text/plain,application/json,text/xml"
-          className="input file:mr-3 file:rounded-full file:border-0 file:bg-plum-raised file:px-3 file:py-1 file:text-sm file:font-semibold file:text-paper"
+          className="input cursor-pointer py-2 file:mr-3 file:cursor-pointer file:rounded-full file:border-0 file:bg-lime file:px-4 file:py-1.5 file:font-display file:text-sm file:font-bold file:text-ink"
           onChange={(e) => void onFile(e.target.files?.[0])}
           aria-describedby="import-file-hint"
         />
@@ -273,7 +271,7 @@ function FileImport({ playlistId }: { playlistId: string | null }) {
         </p>
       </div>
       {fileError ? (
-        <p role="alert" className="rounded-xl bg-coral/10 px-3 py-2.5 text-sm text-coral">
+        <p role="alert" className="rounded-2xl bg-danger/10 px-4 py-3 text-sm text-danger">
           {fileError}
         </p>
       ) : null}
@@ -293,8 +291,8 @@ function FileImport({ playlistId }: { playlistId: string | null }) {
       ) : null}
       {chosen && parsed ? <RowsForm key={`${pick}-${chosen.name}`} playlistId={playlistId} parsed={chosen} provider={providerFor(parsed.format)} /> : null}
       {!parsed ? (
-        <details className="group text-sm text-haze">
-          <summary className="cursor-pointer font-semibold text-violet-soft hover:text-paper">Where do I get a file?</summary>
+        <details className="group text-sm text-muted">
+          <summary className="cursor-pointer font-semibold text-lime underline-offset-4 hover:underline">Where do I get a file?</summary>
           <div className="mt-4 space-y-4">
             <SpotifyHelp />
             <AppleMusicHelp />
@@ -346,34 +344,34 @@ function RowsForm({ playlistId, parsed, provider }: { playlistId: string | null;
     [rows],
   );
   if (!rows.length) {
-    return <p className="text-sm text-haze">No songs yet: each line needs a title and an artist.</p>;
+    return <p className="text-sm text-muted">No songs yet: each line needs a title and an artist.</p>;
   }
   return (
     <form action={action} className="space-y-4">
       <input type="hidden" name="rows" value={payload} />
       <input type="hidden" name="provider" value={provider} />
-      <div className="overflow-hidden rounded-2xl ring-1 ring-plum-line">
-        <p className="flex flex-wrap items-baseline justify-between gap-2 bg-plum-raised/60 px-4 py-2.5 text-sm">
+      <div className="overflow-hidden rounded-2xl bg-ink-2 ring-1 ring-line">
+        <p className="flex flex-wrap items-baseline justify-between gap-2 bg-surface-2 px-4 py-3 text-sm">
           <span>
-            <strong className="text-paper">{rows.length}</strong> <span className="text-haze">{rows.length === 1 ? 'song' : 'songs'} found</span>
+            <strong className="text-white">{rows.length}</strong> <span className="text-muted">{rows.length === 1 ? 'song' : 'songs'} found</span>
           </span>
-          <span className="text-dim">{parsed.format}</span>
+          <span className="text-muted">{parsed.format}</span>
         </p>
-        <ol className="divide-y divide-plum-line/60 text-sm">
+        <ol className="divide-y divide-line text-sm">
           {rows.slice(0, PREVIEW_ROWS).map((r, i) => (
-            <li key={i} className="flex gap-3 px-4 py-2">
-              <span className="w-5 shrink-0 text-right text-dim tabular-nums">{i + 1}</span>
+            <li key={i} className="flex gap-3 px-4 py-2.5">
+              <span className="w-5 shrink-0 text-right text-faint tabular-nums">{i + 1}</span>
               <span className="min-w-0 truncate">
-                <span className="font-semibold text-paper">{r.title}</span>
-                <span className="ml-2 text-haze">{r.artist}</span>
+                <span className="font-semibold text-white">{r.title}</span>
+                <span className="ml-2 text-muted">{r.artist}</span>
               </span>
             </li>
           ))}
-          {rows.length > PREVIEW_ROWS ? <li className="px-4 py-2 text-dim">and {rows.length - PREVIEW_ROWS} more</li> : null}
+          {rows.length > PREVIEW_ROWS ? <li className="px-4 py-2 text-muted">and {rows.length - PREVIEW_ROWS} more</li> : null}
         </ol>
       </div>
       {parsed.skipped || parsed.overLimit ? (
-        <p className="text-sm text-haze">
+        <p className="text-sm text-muted">
           {parsed.skipped ? `${parsed.skipped} ${parsed.skipped === 1 ? 'line was' : 'lines were'} skipped (no artist, or not a song). ` : ''}
           {parsed.overLimit ? `${parsed.overLimit} left out: a playlist holds up to ${MAX_IMPORT_TRACKS.toLocaleString('en-US')} songs.` : ''}
         </p>

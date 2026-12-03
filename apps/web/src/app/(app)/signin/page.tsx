@@ -4,6 +4,7 @@ import { Suspense } from 'react';
 import { SignInForm } from '@/components/AccountForms';
 import { PageHeader, PageSkeleton } from '@/components/PageHeader';
 import { SetupNotice } from '@/components/SetupNotice';
+import { Notice } from '@/components/ui/Notice';
 import { getCurrentUser, safeNext } from '@/lib/auth';
 import { isSupabaseConfigured } from '@/lib/env';
 import { listMyPlaylists } from '@/lib/playlists';
@@ -15,9 +16,9 @@ async function SignIn({ searchParams }: { searchParams: PageProps<'/signin'>['se
   const user = await getCurrentUser();
   if (user?.hasAccount) {
     return (
-      <p className="text-haze">
-        You’re signed in as <strong className="text-paper">{user.username}</strong>. To use a different account,{' '}
-        <Link href="/settings" className="text-paper underline underline-offset-2">
+      <p className="card p-6 text-muted">
+        You’re signed in as <strong className="text-white">{user.username}</strong>. To use a different account,{' '}
+        <Link href="/settings" className="font-semibold text-lime underline-offset-4 hover:underline">
           sign out in Settings
         </Link>{' '}
         first.
@@ -27,28 +28,28 @@ async function SignIn({ searchParams }: { searchParams: PageProps<'/signin'>['se
   // Signing in switches this browser to the account; the unsaved player's playlists stay behind.
   const leftBehind = user ? (await listMyPlaylists(user)).length : 0;
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {created ? (
-        <p role="status" className="rounded-xl bg-mint/10 px-3 py-2.5 text-sm text-mint">
+        <Notice tone="success" role="status">
           Your account is ready. Sign in with your new username and password.
-        </p>
+        </Notice>
       ) : null}
       {leftBehind ? (
-        <p className="rounded-xl bg-amber/10 px-4 py-3 text-sm text-amber">
+        <Notice tone="warn">
           This browser’s unsaved player has {leftBehind} {leftBehind === 1 ? 'playlist' : 'playlists'}, and{' '}
           {leftBehind === 1 ? 'it stays' : 'they stay'} with that player when you sign in. To keep {leftBehind === 1 ? 'it' : 'them'},{' '}
-          <Link href="/signup" className="underline underline-offset-2">
+          <Link href="/signup" className="font-semibold underline underline-offset-2">
             create an account from this player
           </Link>{' '}
           instead.
-        </p>
+        </Notice>
       ) : null}
-      <div className="panel p-5 sm:p-6">
+      <div className="card p-6 sm:p-8">
         <SignInForm next={safeNext(next, '/dashboard')} />
       </div>
-      <p className="text-sm text-haze">
+      <p className="text-sm text-muted">
         No account?{' '}
-        <Link href="/signup" className="text-paper underline underline-offset-2">
+        <Link href="/signup" className="font-semibold text-lime underline-offset-4 hover:underline">
           Create one
         </Link>{' '}
         from the player you’re using now. You don’t need an account to play.
@@ -59,8 +60,8 @@ async function SignIn({ searchParams }: { searchParams: PageProps<'/signin'>['se
 
 export default function SignInPage(props: PageProps<'/signin'>) {
   return (
-    <div className="max-w-xl">
-      <PageHeader title="Sign in" description="Use your username and password." />
+    <div className="mx-auto max-w-md">
+      <PageHeader eyebrow="Welcome back" title="Sign in" description="Use your username and password." />
       {isSupabaseConfigured() ? (
         <Suspense fallback={<PageSkeleton blocks={1} />}>
           <SignIn searchParams={props.searchParams} />

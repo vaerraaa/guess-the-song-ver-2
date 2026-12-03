@@ -30,14 +30,15 @@ function ActiveTopNav() {
 
 function TopNavLinks({ pathname }: { pathname: string }) {
   return (
-    <nav aria-label="Main" className="hidden items-center gap-1 md:flex">
-      {LINKS.map(({ href, label }) => (
+    <nav aria-label="Main" className="hidden items-center gap-1 rounded-full bg-ink-2 p-1 ring-1 ring-line md:flex">
+      {LINKS.map(({ href, label, icon: Icon }) => (
         <Link
           key={href}
           href={href}
           aria-current={isActive(pathname, href) ? 'page' : undefined}
-          className="rounded-full px-3.5 py-2 text-sm font-semibold text-haze transition-colors hover:text-paper aria-[current=page]:bg-plum-raised aria-[current=page]:text-paper"
+          className="flex items-center gap-2 rounded-full px-4 py-2 font-display text-sm font-bold text-muted transition-colors hover:text-white aria-[current=page]:bg-lime aria-[current=page]:text-ink"
         >
+          <Icon aria-hidden className="size-4" />
           {label}
         </Link>
       ))}
@@ -62,16 +63,18 @@ function BottomNavLinks({ pathname }: { pathname: string }) {
   return (
     <nav
       aria-label="Main"
-      className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-plum-line bg-night/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
+      className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-line bg-ink-2 pb-[env(safe-area-inset-bottom)] md:hidden"
     >
       {LINKS.map(({ href, label, icon: Icon }) => (
         <Link
           key={href}
           href={href}
           aria-current={isActive(pathname, href) ? 'page' : undefined}
-          className="flex flex-col items-center gap-1 py-2.5 text-xs font-semibold text-dim aria-[current=page]:text-amber"
+          className="group flex flex-col items-center gap-1 pt-2 pb-2.5 font-display text-[0.7rem] font-bold text-faint transition-colors aria-[current=page]:text-white"
         >
-          <Icon aria-hidden className="size-5" />
+          <span className="grid h-7 w-12 place-items-center rounded-full transition-colors group-aria-[current=page]:bg-lime group-aria-[current=page]:text-ink">
+            <Icon aria-hidden className="size-[1.125rem]" />
+          </span>
           {label}
         </Link>
       ))}

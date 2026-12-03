@@ -2,13 +2,13 @@ import { TRACK_STATUS_INFO, type TrackStatus } from '@gts/core';
 import { CircleCheck, CircleDashed, CircleHelp, CircleSlash, LoaderCircle, TriangleAlert } from 'lucide-react';
 
 const STYLE: Record<TrackStatus, { className: string; icon: typeof CircleCheck }> = {
-  pending: { className: 'text-violet-soft bg-violet/10', icon: CircleDashed },
-  searching: { className: 'text-violet-soft bg-violet/10', icon: LoaderCircle },
-  matched: { className: 'text-violet-soft bg-violet/10', icon: LoaderCircle },
-  playable: { className: 'text-mint bg-mint/10', icon: CircleCheck },
-  needs_review: { className: 'text-amber bg-amber/10', icon: CircleHelp },
-  unavailable: { className: 'text-coral bg-coral/10', icon: CircleSlash },
-  failed: { className: 'text-coral bg-coral/10', icon: TriangleAlert },
+  pending: { className: 'text-lilac-soft bg-lilac/10', icon: CircleDashed },
+  searching: { className: 'text-lilac-soft bg-lilac/10', icon: LoaderCircle },
+  matched: { className: 'text-lilac-soft bg-lilac/10', icon: LoaderCircle },
+  playable: { className: 'text-lime bg-lime/10', icon: CircleCheck },
+  needs_review: { className: 'text-warn bg-warn/10', icon: CircleHelp },
+  unavailable: { className: 'text-danger bg-danger/10', icon: CircleSlash },
+  failed: { className: 'text-danger bg-danger/10', icon: TriangleAlert },
 };
 
 export function TrackStatusBadge({ status, reason }: { status: TrackStatus; reason?: string | null }) {

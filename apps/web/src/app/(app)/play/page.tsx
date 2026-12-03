@@ -15,7 +15,7 @@ async function CreateGame({ searchParams }: { searchParams: PageProps<'/play'>['
   const [{ playlist }, user] = await Promise.all([searchParams, requireUser('/play')]);
   const options = await playlistOptions(user);
   return (
-    <div className="panel p-5 sm:p-8">
+    <div className="card p-5 sm:p-8">
       <GameSettingsForm
         action={createRoomAction}
         playlists={options}
@@ -30,8 +30,12 @@ async function CreateGame({ searchParams }: { searchParams: PageProps<'/play'>['
 
 export default function PlayPage(props: PageProps<'/play'>) {
   return (
-    <div className="max-w-3xl">
-      <PageHeader title="New game" description="Choose what to play and how. You’ll get a room code to share, and you can still change these in the lobby." />
+    <div className="mx-auto max-w-3xl">
+      <PageHeader
+        eyebrow="Host a game"
+        title="New game"
+        description="Choose what to play and how. You’ll get a room code to share, and you can still change these in the lobby."
+      />
       {isSupabaseConfigured() ? (
         <Suspense fallback={<PageSkeleton blocks={2} />}>
           <CreateGame searchParams={props.searchParams} />

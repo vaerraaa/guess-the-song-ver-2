@@ -25,17 +25,17 @@ export async function UserMenu() {
       )}
       <Link
         href="/settings"
-        className="flex items-center gap-2 rounded-full py-1 pr-3 pl-1 hover:bg-white/5"
+        className="flex items-center gap-2 rounded-full bg-ink-2 py-1 pr-1 pl-1 ring-1 ring-line transition-colors hover:bg-surface hover:ring-line-strong sm:pr-3"
         aria-label={`Settings for ${user.username}`}
       >
-        <Avatar name={user.username} color={user.avatarColor} size={32} />
+        <Avatar name={user.username} color={user.avatarColor} size={30} />
         <span className="hidden max-w-32 truncate text-sm font-semibold sm:inline">{user.username}</span>
-        <Settings aria-hidden className="size-4 text-dim sm:hidden" />
+        <Settings aria-hidden className="mr-1.5 size-4 text-muted sm:hidden" />
       </Link>
     </div>
   );
 }
 
 export function UserMenuFallback() {
-  return <span aria-hidden className="block h-10 w-28 animate-pulse rounded-full bg-plum-raised" />;
+  return <span aria-hidden className="skeleton block h-[2.375rem] w-28 rounded-full" />;
 }

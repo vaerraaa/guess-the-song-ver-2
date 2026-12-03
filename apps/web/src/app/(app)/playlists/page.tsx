@@ -2,7 +2,7 @@ import { ListPlus } from 'lucide-react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Suspense } from 'react';
-import { PageHeader, PageSkeleton } from '@/components/PageHeader';
+import { PageHeader, PageSkeleton, SectionHeader } from '@/components/PageHeader';
 import { PlaylistCard } from '@/components/PlaylistCard';
 import { SetupNotice } from '@/components/SetupNotice';
 import { requireUser } from '@/lib/auth';
@@ -15,11 +15,9 @@ async function Library() {
   const user = await requireUser('/playlists');
   const [mine, themes] = await Promise.all([listMyPlaylists(user), listThemePlaylists()]);
   return (
-    <div className="space-y-12">
-      <section className="space-y-4" aria-labelledby="mine">
-        <h2 id="mine" className="text-2xl font-bold">
-          Yours <span className="text-base font-semibold text-dim">{mine.length}</span>
-        </h2>
+    <div className="space-y-14">
+      <section className="space-y-5" aria-labelledby="mine">
+        <SectionHeader id="mine" title="Yours" count={mine.length} />
         {mine.length ? (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {mine.map((p) => (
@@ -27,19 +25,23 @@ async function Library() {
             ))}
           </div>
         ) : (
-          <div className="panel border-dashed p-6 text-haze">
-            Nothing here yet. Create a playlist and add songs by title and artist. Importing from YouTube, Deezer and CSV files is on the way.
+          <div className="card card-dashed flex flex-wrap items-center justify-between gap-4 p-6">
+            <p className="text-muted">Nothing here yet. Make a playlist from a link, an exported file or a list of songs.</p>
+            <Link href="/playlists/new" className="btn btn-secondary">
+              <ListPlus aria-hidden className="size-4" />
+              New playlist
+            </Link>
           </div>
         )}
       </section>
 
-      <section id="themes" className="scroll-mt-24 space-y-4" aria-labelledby="themes-title">
-        <div className="space-y-1">
-          <h2 id="themes-title" className="text-2xl font-bold">
-            Theme playlists
-          </h2>
-          <p className="text-haze">Built in and ready to play. Every song is already matched to a preview.</p>
-        </div>
+      <section id="themes" className="scroll-mt-28 space-y-5" aria-labelledby="themes-title">
+        <SectionHeader
+          id="themes-title"
+          title="Theme playlists"
+          count={themes.length}
+          description="Built in and ready to play. Every song is already matched to a preview."
+        />
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {themes.map((p) => (
             <PlaylistCard key={p.id} playlist={p} />
@@ -54,8 +56,9 @@ export default function PlaylistsPage() {
   return (
     <>
       <PageHeader
+        eyebrow="Library"
         title="Playlists"
-        description="Songs to play with. Green means ready to play."
+        description="Songs to play with. Lime means ready to play."
         actions={
           <Link href="/playlists/new" className="btn btn-primary">
             <ListPlus aria-hidden className="size-4" />

@@ -29,23 +29,17 @@ export function TrackFilter({ total, review, unavailable, children }: { total: n
   return (
     <div className="space-y-3">
       {options.length > 1 ? (
-        <div role="group" aria-label="Show songs" className="flex flex-wrap gap-2">
+        <div role="group" aria-label="Show songs" className="segmented w-fit max-w-full">
           {options.map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              aria-pressed={filter === key}
-              onClick={() => setFilter(key)}
-              className={`btn btn-sm ${filter === key ? 'btn-secondary ring-1 ring-violet/60' : 'btn-ghost'}`}
-            >
+            <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)} className="segment flex-none">
               {label}
-              <span className={`tabular-nums ${filter === key ? 'text-paper' : 'text-dim'}`}>{counts[key]}</span>
+              <span className={`rounded-full px-1.5 text-xs tabular-nums ${filter === key ? 'bg-ink/15' : 'bg-white/8'}`}>{counts[key]}</span>
             </button>
           ))}
         </div>
       ) : null}
       {empty ? (
-        <p className="panel flex flex-wrap items-center justify-between gap-3 p-5 text-haze" role="status">
+        <p className="card card-dashed flex flex-wrap items-center justify-between gap-3 p-5 text-muted" role="status">
           {EMPTY[filter]}
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => setFilter('all')}>
             Show all songs

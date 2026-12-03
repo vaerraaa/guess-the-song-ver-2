@@ -1,5 +1,6 @@
 'use client';
 import { TEXT_LIMITS } from '@gts/core';
+import { ArrowRight } from 'lucide-react';
 import { useActionState } from 'react';
 import { startSession } from '@/app/actions/auth';
 import { joinRoomAction } from '@/app/actions/rooms';
@@ -21,15 +22,17 @@ export function JoinRoomForm({ code, defaultName }: { code: string; defaultName:
           name="displayName"
           required
           maxLength={TEXT_LIMITS.displayName}
-          className="input"
+          className="input text-lg"
           defaultValue={state.values?.displayName ?? defaultName}
           autoComplete="nickname"
           autoFocus
         />
+        <p className="field-hint">This is what the others see on the scoreboard.</p>
       </div>
       <FormMessage state={state} />
-      <SubmitButton pendingText="Joining…" className="btn btn-primary w-full sm:w-auto">
+      <SubmitButton pendingText="Joining…" className="btn btn-primary btn-lg w-full">
         Join room
+        <ArrowRight aria-hidden className="size-5" />
       </SubmitButton>
     </form>
   );
@@ -40,7 +43,7 @@ export function StartButton({ next }: { next: string }) {
   const [state, action] = useActionState(startSession.bind(null, next), EMPTY_FORM);
   return (
     <form action={action} className="space-y-3">
-      <SubmitButton pendingText="Starting…" className="btn btn-primary w-full">
+      <SubmitButton pendingText="Starting…" className="btn btn-primary btn-lg w-full">
         Start playing
       </SubmitButton>
       <FormMessage state={state} />

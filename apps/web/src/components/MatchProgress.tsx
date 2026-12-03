@@ -2,12 +2,13 @@
 // Live progress while the matching worker finds previews for a playlist's songs. Track rows
 // change in the database; Supabase Realtime tells us, and the page re-renders from the server.
 
-import { LoaderCircle, PauseCircle, Play } from 'lucide-react';
+import { PauseCircle, Play, Sparkles } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef } from 'react';
 import type { MatchState } from '@/lib/playlists';
 import { createClient } from '@/lib/supabase/client';
+import { Equalizer } from './ui/Equalizer';
 import { useMatchHelper } from './useMatchHelper';
 
 /** Songs matched per minute: Apple allows about 20 searches a minute, and a few songs need two. */
@@ -72,28 +73,36 @@ export function MatchProgress({
   const paused = serverPaused && !helping;
   const perMinute = (serverPaused ? 0 : SONGS_PER_MINUTE) + (helping ? HELPER_SONGS_PER_MINUTE : 0);
   const minutes = Math.max(1, Math.ceil(pending / Math.max(1, perMinute)));
-  const Icon = paused ? PauseCircle : LoaderCircle;
 
   return (
-    <div
-      role="status"
-      className={`max-w-2xl space-y-3 rounded-2xl px-4 py-3.5 text-sm ring-1 ${paused ? 'bg-coral/10 ring-coral/30' : 'bg-violet/10 ring-violet/25'}`}
-    >
-      <p className={`flex items-center gap-2 font-semibold ${paused ? 'text-coral' : 'text-violet-soft'}`}>
-        <Icon aria-hidden className={`size-4 ${paused ? '' : 'animate-spin'}`} />
-        {paused ? 'Matching has paused' : 'Finding previews'}: {done} of {total} checked
+    <div role="status" className={`card max-w-2xl space-y-3.5 p-5 text-sm ${paused ? 'ring-1 ring-danger/40' : ''}`}>
+      <p className={`flex items-center gap-2.5 font-display text-base font-bold ${paused ? 'text-danger' : 'text-white'}`}>
+        {paused ? (
+          <PauseCircle aria-hidden className="size-5" />
+        ) : (
+          <Equalizer mode="on" bars={4} height="1.1rem" barWidth="0.22rem" gap="0.16rem" bottom />
+        )}
+        <span>
+          {paused ? 'Matching has paused' : 'Finding previews'}: <span className="tabular-nums">{done}</span> of{' '}
+          <span className="tabular-nums">{total}</span> checked
+        </span>
       </p>
       <progress className="match-progress" max={total} value={done} aria-label="Songs checked" />
-      <p className="text-haze">
+      <p className="text-muted">
         <Explanation state={state} minutes={minutes} />
       </p>
-      {helping ? <p className="text-haze">Your browser is helping match songs while this page is open.</p> : null}
+      {helping ? (
+        <p className="flex items-center gap-2 text-lilac-soft">
+          <Sparkles aria-hidden className="size-4 shrink-0" />
+          Your browser is helping match songs while this page is open.
+        </p>
+      ) : null}
       {playable >= minimum ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
-          <p className="text-haze">
-            <strong className="text-paper">{playable}</strong> songs are ready, enough to play now. Songs that finish later join your next game.
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3.5">
+          <p className="text-muted">
+            <strong className="text-white">{playable}</strong> songs are ready, enough to play now. Songs that finish later join your next game.
           </p>
-          <Link href={`/play?playlist=${playlistId}`} className="btn btn-secondary btn-sm">
+          <Link href={`/play?playlist=${playlistId}`} className="btn btn-primary btn-sm">
             <Play aria-hidden className="size-3.5 fill-current" />
             Host now
           </Link>
@@ -108,7 +117,7 @@ function Explanation({ state, minutes }: { state: MatchState; minutes: number })
     case 'offline':
       return state.local ? (
         <>
-          The game server finds the previews, and it isn’t running. Start it with <code className="text-paper">npm run dev</code>, which runs it
+          The game server finds the previews, and it isn’t running. Start it with <code className="text-white">npm run dev</code>, which runs it
           together with the website. Matching picks up where it stopped.
         </>
       ) : (
@@ -120,7 +129,7 @@ function Explanation({ state, minutes }: { state: MatchState; minutes: number })
     case 'off':
       return (
         <>
-          The game server is running with matching turned off (<code className="text-paper">MATCHING=off</code>). Restart it without that setting to
+          The game server is running with matching turned off (<code className="text-white">MATCHING=off</code>). Restart it without that setting to
           finish these songs.
         </>
       );
