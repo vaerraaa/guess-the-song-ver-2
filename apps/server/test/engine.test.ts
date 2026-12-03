@@ -224,6 +224,12 @@ describe('a round', () => {
     expect(score(BEN)).toBe(175);
     expect(score(HOST)).toBe(0);
     expect(reveal.you.result).toEqual({ correct: true, points: 200 });
+    // Everyone sees who picked what once the answer is out, and not a moment before.
+    expect(during.players.every((p) => p.pick === undefined)).toBe(true);
+    const pick = (u: string) => reveal.players.find((p) => p.userId === u)!.pick;
+    expect(pick(ANA)).toEqual({ choice: right });
+    expect(pick(BEN)).toEqual({ choice: right });
+    expect(pick(HOST)).toEqual({ choice: (right + 1) % 4 });
     expect(store.rounds[0]?.answers).toHaveLength(3);
   });
 
@@ -231,8 +237,10 @@ describe('a round', () => {
     await clock.advance(FIRST_ROUND_LEAD_IN_MS + 20_000, engine);
     expect(engine.state.phase).toBe('reveal');
     await expect(engine.answer(ANA, { round: 1, choice: 0 })).rejects.toMatchObject({ code: 'late' });
+    expect(engine.viewFor(ANA).players.every((p) => p.pick === null)).toBe(true); // nobody answered
     await clock.advance(REVEAL_MS, engine);
     expect(engine.state.phase).toBe('question');
+    expect(engine.viewFor(ANA).players.every((p) => p.pick === undefined)).toBe(true); // hidden again
     expect(engine.state.roundIndex).toBe(1);
     expect(engine.state.startsAt).toBe(clock.t + ROUND_LEAD_IN_MS);
   });
@@ -283,6 +291,7 @@ describe('typed answers', () => {
     expect(players.find((p) => p.userId === ANA)!.lastRound?.correct).toBe(true);
     expect(players.find((p) => p.userId === BEN)!.lastRound?.correct).toBe(false);
     expect(players.find((p) => p.userId === HOST)!.lastRound?.correct).toBe(true);
+    expect(players.find((p) => p.userId === BEN)!.pick).toEqual({ guess: 'Something else entirely' });
   });
 });
 

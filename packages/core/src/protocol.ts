@@ -43,6 +43,11 @@ export interface PlayerView {
   active: boolean;
   /** Only during the reveal and final. */
   lastRound?: { correct: boolean; points: number } | null;
+  /**
+   * Only during the reveal: what they answered this round (an option's index, or their typed
+   * guess), or null if they didn't answer. Never sent while the round is open.
+   */
+  pick?: { choice?: number; guess?: string } | null;
 }
 
 export interface QuestionView {

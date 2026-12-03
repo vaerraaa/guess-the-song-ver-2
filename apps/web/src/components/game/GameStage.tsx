@@ -236,6 +236,37 @@ function AnswerArea({ view, q, locked }: { view: GameView; q: QuestionView; lock
   return q.format === 'choice' && q.options ? <ChoiceAnswers view={view} q={q} locked={locked} /> : <TypedAnswer view={view} q={q} locked={locked} />;
 }
 
+/** The faces of everyone who picked an option, popping in one after another. */
+function PickedBy({ players }: { players: PlayerView[] }) {
+  const shown = players.slice(0, 4);
+  const names = players.map((p) => p.name);
+  const label = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  return (
+    <span className="flex shrink-0 items-center" title={names.join(', ')}>
+      <span className="sr-only">Picked by {label}.</span>
+      <span className="flex -space-x-2" aria-hidden>
+        {shown.map((p, i) => (
+          <span key={p.id} className="pop-in rounded-full ring-2 ring-plum-raised" style={{ '--i': i + 3 } as CSSProperties}>
+            <Avatar name={p.name} color={p.avatarColor} size={24} />
+          </span>
+        ))}
+      </span>
+      {players.length > shown.length ? (
+        <span className="pop-in ml-1.5 text-xs font-semibold text-haze" style={{ '--i': 7 } as CSSProperties} aria-hidden>
+          +{players.length - shown.length}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** What a player answered, for the scoreboard during the reveal. */
+function pickLabel(pick: PlayerView['pick']): string {
+  if (!pick) return 'No answer';
+  if (pick.choice !== undefined) return `Picked ${LETTERS[pick.choice] ?? '?'}`;
+  return `“${pick.guess ?? ''}”`;
+}
+
 function ChoiceAnswers({ view, q, locked }: { view: GameView; q: QuestionView; locked: boolean }) {
   const { send } = useGame();
   const mine = view.you.answer?.choice;
@@ -265,7 +296,20 @@ function ChoiceAnswers({ view, q, locked }: { view: GameView; q: QuestionView; l
         {q.options!.map((o, i) => {
           const isCorrect = correct === i;
           const isMine = chosen === i;
-          const tone = correct !== undefined ? (isCorrect ? 'answer-right' : isMine ? 'answer-wrong' : 'opacity-40') : isMine ? 'answer-picked' : '';
+          // Once the answer is out, who went for this option (the server only says during the reveal).
+          const pickers = correct !== undefined ? view.players.filter((p) => p.pick?.choice === i) : [];
+          const tone =
+            correct !== undefined
+              ? isCorrect
+                ? 'answer-right'
+                : isMine
+                  ? 'answer-wrong'
+                  : pickers.length
+                    ? 'opacity-70'
+                    : 'opacity-40'
+              : isMine
+                ? 'answer-picked'
+                : '';
           return (
             // Keyed by round, so each round's answers are dealt in afresh.
             <li key={`${q.number}-${i}`} className="deal-in" style={{ '--i': i } as CSSProperties}>
@@ -284,6 +328,7 @@ function ChoiceAnswers({ view, q, locked }: { view: GameView; q: QuestionView; l
                   <span className="block truncate font-semibold">{o.title}</span>
                   <span className="block truncate text-sm text-haze">{o.artist}</span>
                 </span>
+                {pickers.length ? <PickedBy players={pickers} /> : null}
                 {correct !== undefined && isCorrect ? <Check aria-label="Right answer" className="pop-in size-5 shrink-0 text-mint" /> : null}
                 {correct !== undefined && isMine && !isCorrect ? <X aria-label="Your answer" className="pop-in size-5 shrink-0 text-coral" /> : null}
               </button>
@@ -497,8 +542,16 @@ function ScoreRow({ p, place, you, host, revealing }: { p: PlayerView; place: nu
           {host ? <Crown aria-label="Host" className="size-3.5 shrink-0 text-amber" /> : null}
           {you ? <span className="text-sm font-normal text-dim">(you)</span> : null}
         </span>
-        <span className="block text-xs text-dim">
-          {!p.active ? 'Left the game' : !p.connected ? 'Reconnecting…' : p.streak >= 2 ? `${p.streak} in a row` : ' '}
+        <span className="block truncate text-xs text-dim">
+          {!p.active
+            ? 'Left the game'
+            : !p.connected
+              ? 'Reconnecting…'
+              : revealing && p.pick !== undefined
+                ? pickLabel(p.pick)
+                : p.streak >= 2
+                  ? `${p.streak} in a row`
+                  : ' '}
         </span>
       </span>
       {revealing && p.lastRound ? (

@@ -88,6 +88,12 @@ function lobbyState(room: RoomRecord): EngineState {
   };
 }
 
+/** What a player answered, for the reveal: only the pick itself, not its timing or points. */
+function pickOf(answer: RoundAnswer | undefined): PlayerView['pick'] {
+  if (!answer) return null;
+  return answer.choice !== undefined ? { choice: answer.choice } : { guess: answer.guess ?? '' };
+}
+
 function freshTotals(p: EnginePlayer): EnginePlayer {
   return { ...p, score: 0, streak: 0, bestStreak: 0, correct: 0, answers: 0, totalCorrectMs: 0 };
 }
@@ -572,6 +578,7 @@ export class RoomEngine {
         connected: this.isConnected(p.userId),
         active: p.active,
         lastRound: showResults ? (s.lastResults[p.id] ?? null) : undefined,
+        pick: s.phase === 'reveal' ? pickOf(s.answers[p.id]) : undefined,
       }))
       .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
 
