@@ -1,4 +1,4 @@
-import { DEFAULT_ROOM_SETTINGS, minimumTracksFor } from '@gts/core';
+import { DEFAULT_ROOM_SETTINGS, minimumTracksFor, type TrackStatus } from '@gts/core';
 import { ExternalLink, Play, RotateCcw } from 'lucide-react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -10,11 +10,19 @@ import { MatchProgress } from '@/components/MatchProgress';
 import { PageSkeleton } from '@/components/PageHeader';
 import { AvailabilityBar } from '@/components/PlaylistCard';
 import { AddTrackForm, DeletePlaylistButton, EditPlaylistForm, RemoveTrackButton, RetryTrackButton, ReviewButtons } from '@/components/PlaylistForms';
+import { TrackFilter, type TrackGroup } from '@/components/TrackFilter';
 import { TrackStatusBadge } from '@/components/TrackStatusBadge';
 import { requireUser } from '@/lib/auth';
 import { getMatchState, getPlaylist } from '@/lib/playlists';
 
 export const metadata: Metadata = { title: 'Playlist' };
+
+/** Which filter a song belongs to (see TrackFilter); everything else only shows under All. */
+function groupOf(status: TrackStatus): TrackGroup | 'other' {
+  if (status === 'needs_review') return 'review';
+  if (status === 'unavailable' || status === 'failed') return 'unavailable';
+  return 'other';
+}
 
 const SOURCE_LABEL: Record<string, string> = {
   deezer: 'Deezer',
@@ -98,7 +106,7 @@ async function PlaylistDetail({ params }: { params: PageProps<'/playlists/[id]'>
         {isOwner && playlist.reviewCount ? (
           <p className="max-w-2xl rounded-xl bg-amber/10 px-4 py-3 text-sm text-amber">
             {playlist.reviewCount === 1 ? 'One song has' : `${playlist.reviewCount} songs have`} a possible preview that might be a different version.
-            Check the songs marked “Needs review” below and choose <strong>Use it</strong> or <strong>Not it</strong>.
+            Choose <strong>Needs review</strong> above the song list to see just those, then pick <strong>Use it</strong> or <strong>Not it</strong>.
           </p>
         ) : null}
       </header>
@@ -127,33 +135,36 @@ async function PlaylistDetail({ params }: { params: PageProps<'/playlists/[id]'>
           ) : null}
         </div>
         {tracks.length ? (
-          <ol className="panel divide-y divide-plum-line/70 overflow-hidden">
-            {tracks.map((t, i) => (
-              // content-visibility lets the browser skip laying out rows that are off screen, so
-              // a playlist with thousands of songs still scrolls smoothly.
-              <li
-                key={t.id}
-                className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 [contain-intrinsic-size:auto_4.5rem] [content-visibility:auto] sm:flex-nowrap sm:gap-4"
-              >
-                <span className="w-7 shrink-0 text-right text-sm text-dim tabular-nums">{i + 1}</span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-semibold">{t.song.title}</p>
-                  <p className="truncate text-sm text-haze">{t.song.artist}</p>
-                  {isOwner && t.statusReason && (t.status === 'needs_review' || t.status === 'unavailable' || t.status === 'failed') ? (
-                    <p className="mt-0.5 text-sm text-dim">{t.statusReason}</p>
-                  ) : null}
-                </div>
-                <div className="ml-10 flex items-center gap-2 sm:ml-0">
-                  {isOwner && t.status === 'needs_review' ? <ReviewButtons playlistId={playlist.id} trackId={t.id} title={t.song.title} /> : null}
-                  {isOwner && (t.status === 'unavailable' || t.status === 'failed') ? (
-                    <RetryTrackButton playlistId={playlist.id} trackId={t.id} title={t.song.title} />
-                  ) : null}
-                  <TrackStatusBadge status={t.status} reason={t.statusReason} />
-                  {isOwner ? <RemoveTrackButton playlistId={playlist.id} trackId={t.id} title={t.song.title} /> : null}
-                </div>
-              </li>
-            ))}
-          </ol>
+          <TrackFilter total={playlist.trackCount} review={playlist.reviewCount} unavailable={playlist.unavailableCount}>
+            <ol className="panel divide-y divide-plum-line/70 overflow-hidden">
+              {tracks.map((t, i) => (
+                // content-visibility lets the browser skip laying out rows that are off screen, so
+                // a playlist with thousands of songs still scrolls smoothly.
+                <li
+                  key={t.id}
+                  data-group={groupOf(t.status)}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 [contain-intrinsic-size:auto_4.5rem] [content-visibility:auto] sm:flex-nowrap sm:gap-4"
+                >
+                  <span className="w-7 shrink-0 text-right text-sm text-dim tabular-nums">{i + 1}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-semibold">{t.song.title}</p>
+                    <p className="truncate text-sm text-haze">{t.song.artist}</p>
+                    {isOwner && t.statusReason && (t.status === 'needs_review' || t.status === 'unavailable' || t.status === 'failed') ? (
+                      <p className="mt-0.5 text-sm text-dim">{t.statusReason}</p>
+                    ) : null}
+                  </div>
+                  <div className="ml-10 flex items-center gap-2 sm:ml-0">
+                    {isOwner && t.status === 'needs_review' ? <ReviewButtons playlistId={playlist.id} trackId={t.id} title={t.song.title} /> : null}
+                    {isOwner && (t.status === 'unavailable' || t.status === 'failed') ? (
+                      <RetryTrackButton playlistId={playlist.id} trackId={t.id} title={t.song.title} />
+                    ) : null}
+                    <TrackStatusBadge status={t.status} reason={t.statusReason} />
+                    {isOwner ? <RemoveTrackButton playlistId={playlist.id} trackId={t.id} title={t.song.title} /> : null}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </TrackFilter>
         ) : (
           <p className="panel border-dashed p-6 text-haze">{isOwner ? 'No songs yet. Add some above.' : 'This playlist is empty.'}</p>
         )}

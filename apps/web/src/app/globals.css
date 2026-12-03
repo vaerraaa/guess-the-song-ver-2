@@ -328,6 +328,13 @@
   }
 }
 
+/* Playlist song filter (TrackFilter): hide every row outside the chosen group. Unlayered on
+   purpose, so it beats the rows' own `flex` utility (any layer loses to unlayered styles). */
+.track-filter[data-filter='review'] li[data-group]:not([data-group='review']),
+.track-filter[data-filter='unavailable'] li[data-group]:not([data-group='unavailable']) {
+  display: none;
+}
+
 /* Game screen: answer tiles (each with a small jukebox key for its letter) and the clip equalizer. */
 @layer components {
   .answer {
