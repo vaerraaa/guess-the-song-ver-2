@@ -5,171 +5,31 @@
 // page fills in live. Per song: reuse a match another playlist already found, then reuse one
 // from a song with the same ISRC, then search the iTunes catalogue (each configured storefront
 // in turn), falling back to the artist's own song list, and score the results with plain string
-// similarity (packages/core scoreCandidate).
+// similarity (packages/core scoreCandidate). The search and scoring code lives in
+// packages/core/src/matching.ts, shared with the browser helper (see helpers.ts).
+// Songs a browser has borrowed (a live lease in playlist_tracks.helper_until) are skipped here.
 // No audio is downloaded or stored.
 
 import {
-  MATCH_ACCEPT,
-  type MatchSubject,
-  basicNormalize,
-  cleanText,
-  coreTitle,
-  matchVerdict,
-  primaryArtist,
-  scoreCandidate,
-  similarity,
-  songKey,
+  type CatalogueFn,
+  type ItunesCandidate,
+  type MatchOutcome,
+  RateLimitedError,
+  RateLimiter,
+  type SearchFn,
   TEXT_LIMITS,
+  cleanText,
+  createCatalogue,
+  findBestMatch,
+  lookupArtistSongs,
+  searchItunes,
+  searchItunesArtists,
+  songKey,
 } from '@gts/core';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { type ItunesCandidate, lookupArtistSongs, RateLimitedError, searchItunes, searchItunesArtists } from './audio.ts';
 
-export interface SongToMatch extends MatchSubject {
-  swappable: boolean;
-}
-
-export interface MatchOutcome {
-  verdict: 'accepted' | 'review' | 'none';
-  score: number;
-  candidate: ItunesCandidate | null;
-  /** True when "Artist - Title" read the other way round matched better. */
-  swapped: boolean;
-}
-
-export type SearchFn = (term: string, storefront: string) => Promise<ItunesCandidate[]>;
-
-/** The search words: the title without tags plus the main artist. */
-export function searchTerm(title: string, artist: string): string {
-  return `${coreTitle(title)} ${primaryArtist(artist)}`.trim();
-}
-
-/**
- * An artist's own song list in one storefront. `seen` are the search results so far: one of
- * them may already name the artist's id, which saves looking the artist up.
- */
-export type CatalogueFn = (artist: string, storefront: string, seen: readonly ItunesCandidate[]) => Promise<ItunesCandidate[]>;
-
-/**
- * Search each storefront until a result is good enough to accept, and return the best result.
- * One search covers both readings of a swappable "A - B", because it uses the same words.
- * If nothing is certain, go through the artist's own catalogue (see CatalogueFn): Apple's search
- * leaves out explicit recordings, so for many rap songs only covers and karaoke come back.
- */
-export async function findBestMatch(
-  song: SongToMatch,
-  storefronts: string[],
-  search: SearchFn,
-  rejected: ReadonlySet<string> = new Set(),
-  catalogue?: CatalogueFn,
-): Promise<MatchOutcome> {
-  const readings: { subject: MatchSubject; swapped: boolean }[] = [{ subject: song, swapped: false }];
-  if (song.swappable) readings.push({ subject: { title: song.artist, artist: song.title, durationMs: song.durationMs }, swapped: true });
-
-  let best: MatchOutcome = { verdict: 'none', score: 0, candidate: null, swapped: false };
-  const consider = (results: readonly ItunesCandidate[]) => {
-    for (const candidate of results) {
-      if (rejected.has(candidate.trackId)) continue;
-      for (const { subject, swapped } of readings) {
-        const score = scoreCandidate(subject, candidate);
-        if (score > best.score) best = { verdict: matchVerdict(score), score, candidate, swapped };
-      }
-    }
-  };
-
-  const seen: ItunesCandidate[] = [];
-  for (const storefront of storefronts) {
-    const results = await search(searchTerm(song.title, song.artist), storefront);
-    seen.push(...results);
-    consider(results);
-    if (best.score >= MATCH_ACCEPT) return best;
-  }
-  if (!catalogue) return best;
-  const artists = [...new Set(readings.map((r) => r.subject.artist))];
-  for (const storefront of storefronts) {
-    for (const artist of artists) {
-      consider(await catalogue(artist, storefront, seen));
-      if (best.score >= MATCH_ACCEPT) return best;
-    }
-  }
-  return best;
-}
-
-/**
- * Names to look an artist up by, best first: the lead credit as written ("Tyler, The Creator"),
- * then the part before its first comma ("Lil Nas X" from "Lil Nas X, Billy Ray Cyrus").
- */
-export function artistNames(artist: string): string[] {
-  const lead = artist.split(/\s*(?:;|\/|&|\+|\bfeat\.?|\bft\.?|\bfeaturing\b|\bwith\b|\bvs\.?)\s*/i)[0] ?? '';
-  return [...new Set([basicNormalize(lead), basicNormalize(lead.split(',')[0] ?? '')].filter((n) => n.length >= 2))];
-}
-
-/** How long an artist's looked-up song list is reused, and how many are kept. */
-const CATALOGUE_TTL_MS = 6 * 60 * 60_000;
-const CATALOGUE_CACHE = 500;
-
-/**
- * A CatalogueFn over the iTunes API calls given. Each artist is looked up once per storefront and
- * reused (a playlist often has many songs by one artist); an artist Apple doesn't have gives [].
- */
-export function createCatalogue(
-  searchArtists: (name: string, storefront: string) => Promise<{ id: string; name: string }[]>,
-  lookupSongs: (artistId: string, storefront: string) => Promise<ItunesCandidate[]>,
-  now: () => number = Date.now,
-): CatalogueFn {
-  const cache = new Map<string, { at: number; songs: ItunesCandidate[] }>();
-  return async (artist, storefront, seen) => {
-    const names = artistNames(artist);
-    if (!names.length) return [];
-    const key = `${storefront.toUpperCase()}:${names[0]}`;
-    const hit = cache.get(key);
-    if (hit && now() - hit.at < CATALOGUE_TTL_MS) return hit.songs;
-
-    const isArtist = (name: string) => {
-      const n = basicNormalize(name);
-      return names.includes(n) || similarity(n, names[0]!) >= 0.9;
-    };
-    let id = seen.find((c) => c.artistId && c.storefront === storefront.toUpperCase() && isArtist(c.artist))?.artistId;
-    for (const name of names) {
-      if (id) break;
-      id = (await searchArtists(name, storefront)).find((a) => isArtist(a.name))?.id;
-    }
-    const songs = id ? await lookupSongs(id, storefront) : [];
-
-    cache.delete(key);
-    cache.set(key, { at: now(), songs });
-    if (cache.size > CATALOGUE_CACHE) cache.delete(cache.keys().next().value!);
-    return songs;
-  };
-}
-
-/** Waits so calls stay under `perMinute`. */
-export class RateLimiter {
-  private next = 0;
-  private pausedUntil = 0;
-  private readonly gapMs: number;
-  private readonly now: () => number;
-  constructor(perMinute: number, now: () => number = Date.now) {
-    this.gapMs = 60_000 / perMinute;
-    this.now = now;
-  }
-  async take(): Promise<void> {
-    const t = this.now();
-    const at = Math.max(t, this.next);
-    this.next = at + this.gapMs;
-    if (at > t) await new Promise((r) => setTimeout(r, at - t));
-  }
-  /** Stop for a while after the provider said "too many requests". */
-  pause(ms: number) {
-    this.pausedUntil = Math.max(this.pausedUntil, this.now() + ms);
-    this.next = Math.max(this.next, this.pausedUntil);
-  }
-  /** How much longer a pause asked for by the provider lasts (0 when there is none). */
-  get pausedForMs(): number {
-    return Math.max(0, this.pausedUntil - this.now());
-  }
-}
-
-interface TrackRow {
+/** A playlist track with its song, as the matcher loads it. */
+export interface TrackRow {
   id: string;
   playlist_id: string;
   swappable: boolean;
@@ -226,8 +86,11 @@ export class Matcher {
       );
   }
 
-  /** One iTunes call, kept under the rate limit, waiting and retrying when told to slow down. */
-  private async limited<T>(call: () => Promise<T>): Promise<T> {
+  /**
+   * One iTunes call, kept under the rate limit, waiting and retrying when told to slow down.
+   * Public so the browser helpers' verification lookups share the same allowance.
+   */
+  async limited<T>(call: () => Promise<T>): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       await this.limiter.take();
       try {
@@ -299,6 +162,7 @@ export class Matcher {
   }
 
   private async runJob(job: JobRow) {
+    let emptyLoads = 0;
     for (;;) {
       if (this.stopped) return;
       const { data, error } = await this.db
@@ -306,6 +170,8 @@ export class Matcher {
         .select('id, playlist_id, swappable, song:songs(id, title, artist, album, duration_ms, isrc, artwork_url, release_year, genre)')
         .eq('playlist_id', job.playlist_id)
         .eq('status', 'pending')
+        // Skip songs a browser is working on; an expired lease means the browser went away.
+        .or(`helper_until.is.null,helper_until.lt.${new Date().toISOString()}`)
         .order('position')
         .limit(BATCH);
       if (error) throw new Error(`load tracks: ${error.message}`);
@@ -315,8 +181,13 @@ export class Matcher {
         if (finishError) throw new Error(`finish job: ${finishError.message}`);
         await this.updateCounts(job);
         if (finished) return;
+        // Not finished: either songs were added meanwhile (look again), or every song left is lent
+        // to a browser. Then finish_match_job has locked the job until the first lease runs out,
+        // so stop here instead of asking again and again.
+        if (++emptyLoads >= 2) return;
         continue;
       }
+      emptyLoads = 0;
       for (const track of tracks) {
         if (this.stopped) return;
         await this.db.from('playlist_tracks').update({ status: 'searching', status_reason: null }).eq('id', track.id).eq('status', 'pending');
@@ -399,6 +270,17 @@ export class Matcher {
     if (!found || outcome.verdict === 'none') {
       return this.setTrack(track.id, 'unavailable', found ? `No close match. The nearest preview was “${clip(found.title)}” by ${clip(found.artist)}.` : 'No official preview found for this song.');
     }
+    return this.saveOutcome(track, { ...outcome, candidate: found, verdict: outcome.verdict });
+  }
+
+  /**
+   * Save a found preview for a track: accepted (the song becomes playable in every playlist, and
+   * its missing details are filled in) or a candidate for the owner to review. The browser
+   * helpers' verified finds come through here too, so both paths save matches the same way.
+   */
+  async saveOutcome(track: TrackRow, outcome: MatchOutcome & { candidate: ItunesCandidate; verdict: 'accepted' | 'review' }) {
+    const song = track.song;
+    const found = outcome.candidate;
 
     // "Artist - Title" was the other way round: point the track at the right song.
     const songId = outcome.swapped ? await this.repoint(track, song.artist, song.title) : song.id;

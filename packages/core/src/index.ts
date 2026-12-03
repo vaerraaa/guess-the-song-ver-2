@@ -6,4 +6,5 @@ export * from './questions.ts';
 export * from './rooms.ts';
 export * from './trackList.ts';
 export * from './importing.ts';
+export * from './matching.ts';
 export * from './protocol.ts';

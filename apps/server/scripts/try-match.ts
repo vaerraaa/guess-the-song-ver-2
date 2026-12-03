@@ -1,8 +1,6 @@
 // Try the matcher on a few hard real cases against the live iTunes catalogue (debugging aid).
 //   node scripts/try-match.ts
-import { parseList, parseYoutubeVideo } from '@gts/core';
-import { searchItunes } from '../src/audio.ts';
-import { RateLimiter, findBestMatch } from '../src/matcher.ts';
+import { RateLimiter, findBestMatch, parseList, parseYoutubeVideo, searchItunes } from '@gts/core';
 
 const limiter = new RateLimiter(15);
 const search = async (term: string, sf: string) => {

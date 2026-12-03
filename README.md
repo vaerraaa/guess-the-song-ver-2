@@ -113,12 +113,15 @@ Only official, documented APIs are used, and nothing is scraped. What each servi
 
 Playlists have no practical size limit: there's only a safety ceiling of 10,000 songs (Spotify's own maximum; YouTube's is 5,000), so a runaway paste can't fill the free database. Big playlists take a while to match, at about 20 songs a minute, but you can host as soon as enough are playable. Files and pasted lists are read in the browser and previewed before anything is saved, and the server checks every row again. Ids, ISRCs and artwork from uploaded files are ignored, because song records are shared between playlists.
 
-**Matching** runs in the game server (`apps/server/src/matcher.ts`). For each song it tries three things in order:
+**Matching** runs in the game server (`apps/server/src/matcher.ts`). For each song it tries these in order:
 1. Reuse a match another playlist already found.
 2. Reuse a match for the same recording (same ISRC).
 3. Search Apple's catalogue (the `US` store, then `IN`) and score the results with plain string similarity. Remixes, live and karaoke versions score lower unless you asked for one.
+4. If nothing is certain, look through the artist's own song list. Apple's search leaves out explicit recordings, but the artist's list still has them.
 
-It handles about 17 songs a minute: the iTunes API allows roughly 20 calls a minute, and a song not found in the first store costs a second call. Matching runs only while the game server is running (`npm run dev` starts it with the website). If it stops, the playlist page says that matching has paused, and matching picks up where it left off once the server is back. You don't have to wait for the whole playlist: as soon as enough songs are ready the page offers **Host now**, and songs that finish later join your next game.
+The server handles about 17 songs a minute: the iTunes API allows roughly 20 calls a minute, and a song not found in the first store costs a second call. Matching runs only while the game server is running (`npm run dev` starts it with the website). If it stops, the playlist page says that matching has paused, and matching picks up where it left off once the server is back. You don't have to wait for the whole playlist: as soon as enough songs are ready the page offers **Host now**, and songs that finish later join your next game.
+
+**Your browser helps** while you have the playlist's page open. It has its own address, so it gets its own allowance from Apple, which roughly doubles the speed. It borrows 5 waiting songs at a time from the game server for 2 minutes, searches the same way (the search code is shared, in `packages/core/src/matching.ts`), keeps to 18 calls a minute, and reports only which Apple track it found. The game server looks every reported track up with Apple itself and scores it against its own song record before saving anything, so a browser can't plant a wrong match. The page says “Your browser is helping match songs” while this happens. It stops when you hide the tab or leave the page, and only one tab helps at a time. Measured on two 40-song playlists matched side by side: the browser alone did about 16 songs a minute and the server alone about 17, so together they do roughly twice the server's speed.
 
 ### YouTube API key (optional, free)
 1. In [Google Cloud Console](https://console.cloud.google.com/), create a project.

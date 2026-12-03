@@ -5,12 +5,13 @@ This server does two jobs. It runs the authoritative game engine, and it runs th
 The game engine: Browsers connect over a WebSocket. The server alone decides when rounds start and end, which song plays, whether an answer is right, and every score.
 
 ```
-src/index.ts    HTTP (GET /health) + WebSocket upgrade on /ws, origin check, heartbeat
+src/index.ts    HTTP (GET /health, POST /poke, POST /helper/*) + WebSocket upgrade on /ws, origin check, heartbeat
 src/hub.ts      connections ↔ rooms: session check, rate limits, per-player views
 src/engine.ts   one RoomEngine per open room: rounds, answers, scoring, snapshots
 src/store.ts    Supabase (service_role) reads and writes
-src/audio.ts    fresh preview links and artist song lists (iTunes Lookup API), and catalogue search (iTunes Search API)
+src/audio.ts    fresh preview links at play time (iTunes Lookup API)
 src/matcher.ts  background matching of imported songs (queue in background_jobs)
+src/helpers.ts  browser helpers: lend songs to a playlist owner's browser, verify what it found
 scripts/        debugging aids: playlist-status.ts, try-match.ts
 test/           engine tests with a hand-driven clock and an in-memory store
 ```
@@ -62,8 +63,19 @@ Importing a playlist queues a job in `background_jobs`. The web app then calls `
 - "Look again" on a playlist sends its unavailable and needs-review songs through this again. Previews the owner ruled out stay ruled out.
 - A score of 0.85 or more is accepted, 0.6 to 0.85 asks the playlist owner, and anything lower is "unavailable".
 - A line like "A - B" might be "Artist - Title", so it is scored both ways round. If the swapped reading wins, the track moves to the right song record.
-- Searches and lookups share one limit of 16 calls a minute. If Apple answers "too many requests", the worker waits a minute and tries again.
-- `finish_match_job` closes a job only when no song in the playlist is still pending, so songs added during a run aren't lost.
+- Searches and lookups share one limit, `MATCH_SEARCHES_PER_MINUTE` (default 20). If Apple answers "too many requests", the worker waits a minute and tries again.
+- `finish_match_job` closes a job only when no song in the playlist is still pending, so songs added during a run aren't lost. If the only songs left are lent to a browser, it keeps the job but locks it until the first lease runs out.
+- The search and scoring code is in `packages/core/src/matching.ts`, shared with the browser helper.
+
+### Browser helpers
+
+While a playlist's owner has its page open, their browser searches Apple too, from its own address and so with its own allowance (about twice the speed overall). Both routes need the player's Supabase access token (`Authorization: Bearer …`) and an allowed `Origin`:
+
+- `POST /helper/claim` with `{ playlistId }` lends up to 5 pending songs of a playlist the player owns, for 2 minutes (`claim_helper_tracks`; the database's clock decides). The matcher skips lent songs. Songs a browser already tried (`helper_checked`) and "A - B" lines that might be swapped are not lent; those stay with the server. A player holds at most 10 at a time.
+- `POST /helper/submit` with `{ results: [{ trackId, appleId?, storefront? }] }` (at most 10). Only songs still lent to that player, still pending, in a playlist they own are looked at (`helper_leased_tracks`). The server looks every Apple id up again with one Lookup call per storefront, scores it against **its own** song record with `scoreCandidate`, skips ids the owner rejected, and saves through the matcher's own `saveOutcome`: 0.85 and up accepted, 0.6 to 0.85 kept for review. Anything else is handed back to the matcher, marked as tried by a browser.
+- Each player may claim 12 times and submit 8 times a minute. The verification lookups share the matcher's rate limit.
+- Browsers can't call any of the SQL functions or write the helper columns; `supabase/tests/schema.test.ts` checks this.
+- "Look again" clears `helper_checked`, so browsers may help with those songs again.
 
 ## Deploying on Render (free)
 

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ItunesCandidate } from '../src/audio.ts';
-import { RateLimiter, artistNames, createCatalogue, findBestMatch, searchTerm } from '../src/matcher.ts';
+import { type ItunesCandidate, RateLimiter, artistNames, createCatalogue, findBestMatch, searchTerm } from '@gts/core';
 
 function candidate(trackId: string, title: string, artist: string, storefront = 'US', durationMs: number | null = null): ItunesCandidate {
   return { trackId, title, artist, album: null, durationMs, previewUrl: `https://audio.example/${trackId}.m4a`, artworkUrl: null, releaseYear: null, genre: null, storefront };

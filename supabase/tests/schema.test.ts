@@ -310,3 +310,100 @@ describe('matching queue', () => {
     await fails(as(ALICE, `update public.playlist_tracks set swappable = false`));
   });
 });
+
+describe('browser helpers', () => {
+  async function asServer<T = Record<string, unknown>>(sql: string, params: unknown[] = []) {
+    return db.transaction(async (tx) => {
+      await tx.query(`set local role service_role`);
+      return tx.query<T>(sql, params);
+    });
+  }
+  type Claimed = { track_id: string; song_id: string; title: string; rejected: string[] };
+  const claim = (pl: string, user: string, limit = 5) => asServer<Claimed>(`select * from public.claim_helper_tracks($1, $2, $3, 120)`, [pl, user, limit]);
+
+  let pl = '';
+  const tracks: string[] = [];
+  const songs: string[] = [];
+
+  beforeAll(async () => {
+    pl = (await db.query<{ id: string }>(`insert into public.playlists (owner_id, title, source_provider) values ($1, 'Helped', 'csv') returning id`, [ALICE])).rows[0]!.id;
+    for (let i = 0; i < 14; i++) {
+      const song = (await db.query<{ id: string }>(`insert into public.songs (norm_key, title, artist) values ($1, $2, 'Helper Band') returning id`, [`helper ${i}|helper band`, `Helper ${i}`])).rows[0]!.id;
+      songs.push(song);
+      tracks.push((await db.query<{ id: string }>(`insert into public.playlist_tracks (playlist_id, song_id, position) values ($1, $2, $3) returning id`, [pl, song, i])).rows[0]!.id);
+    }
+    // One "A - B" line the server must handle, and one song the owner already turned a match down for.
+    await db.query(`update public.playlist_tracks set swappable = true where id = $1`, [tracks[13]]);
+    await db.query(`insert into public.audio_matches (song_id, provider, provider_track_id, status) values ($1, 'itunes', '999', 'rejected')`, [songs[0]]);
+  });
+
+  it('lends pending songs only to the owner, in order, with what they rejected', async () => {
+    expect((await claim(pl, BOB)).rows).toHaveLength(0);
+    const first = await claim(pl, ALICE);
+    expect(first.rows.map((r) => r.track_id)).toEqual(tracks.slice(0, 5));
+    expect(first.rows[0]).toMatchObject({ song_id: songs[0], title: 'Helper 0', rejected: ['999'] });
+    expect(first.rows[1]!.rejected).toEqual([]);
+    // Leased songs aren't lent twice.
+    expect((await claim(pl, ALICE)).rows.map((r) => r.track_id)).toEqual(tracks.slice(5, 10));
+  });
+
+  it('caps how many songs one player holds, and skips "A - B" lines', async () => {
+    expect((await claim(pl, ALICE)).rows).toHaveLength(0); // already holding 10
+    await asServer(`select public.release_helper_tracks($1, $2, false)`, [ALICE, tracks.slice(5, 10)]);
+    const rest = await claim(pl, ALICE, 10);
+    expect(rest.rows.map((r) => r.track_id)).toEqual([...tracks.slice(5, 10)]); // 5 free slots
+    await asServer(`select public.release_helper_tracks($1, $2, false)`, [ALICE, tracks.slice(5, 10)]);
+    const more = await claim(pl, ALICE, 10);
+    expect(more.rows.map((r) => r.track_id)).not.toContain(tracks[13]);
+  });
+
+  it('reports only live leases of the owner, and hands expired ones back', async () => {
+    const leased = await asServer<{ id: string; song: { title: string } }>(`select * from public.helper_leased_tracks($1, $2)`, [ALICE, [tracks[0], tracks[1]]]);
+    expect(leased.rows.map((r) => r.id).sort()).toEqual([tracks[0], tracks[1]].sort());
+    expect(leased.rows.find((r) => r.id === tracks[0])!.song.title).toBe('Helper 0');
+    expect((await asServer(`select * from public.helper_leased_tracks($1, $2)`, [BOB, [tracks[0]]])).rows).toHaveLength(0);
+
+    await db.query(`update public.playlist_tracks set helper_until = now() - interval '1 second' where id = $1`, [tracks[0]]);
+    expect((await asServer(`select * from public.helper_leased_tracks($1, $2)`, [ALICE, [tracks[0]]])).rows).toHaveLength(0);
+    // Not pending any more (the server took it, or it was matched): not the browser's to report.
+    await db.query(`update public.playlist_tracks set status = 'searching' where id = $1`, [tracks[1]]);
+    expect((await asServer(`select * from public.helper_leased_tracks($1, $2)`, [ALICE, [tracks[1]]])).rows).toHaveLength(0);
+    await db.query(`update public.playlist_tracks set status = 'pending' where id = $1`, [tracks[1]]);
+
+    // The expired lease can be claimed again; a song a browser already tried cannot.
+    await asServer(`select public.release_helper_tracks($1, $2, true)`, [ALICE, [tracks[2]]]);
+    await asServer(`select public.release_helper_tracks($1, $2, false)`, [ALICE, tracks]);
+    const again = await claim(pl, ALICE);
+    expect(again.rows.map((r) => r.track_id)).toContain(tracks[0]);
+    expect(again.rows.map((r) => r.track_id)).not.toContain(tracks[2]);
+    await asServer(`select public.release_helper_tracks($1, $2, false)`, [ALICE, tracks]);
+  });
+
+  it('keeps a job open, but locked, while only borrowed songs are left', async () => {
+    await db.query(`update public.playlist_tracks set status = 'unavailable' where playlist_id = $1 and id <> $2`, [pl, tracks[3]]);
+    await asServer(`select public.enqueue_match_job($1)`, [pl]);
+    const job = (await db.query<{ id: string }>(`select id from public.background_jobs where playlist_id = $1 and status = 'queued'`, [pl])).rows[0]!.id;
+    expect((await claim(pl, ALICE)).rows.map((r) => r.track_id)).toEqual([tracks[3]]);
+
+    expect((await asServer<{ f: boolean }>(`select public.finish_match_job($1) as f`, [job])).rows[0]!.f).toBe(false);
+    const locked = await db.query<{ ahead: boolean }>(`select locked_until > now() + interval '60 seconds' as ahead from public.background_jobs where id = $1`, [job]);
+    expect(locked.rows[0]!.ahead).toBe(true);
+
+    await db.query(`update public.playlist_tracks set status = 'playable' where id = $1`, [tracks[3]]);
+    expect((await asServer<{ f: boolean }>(`select public.finish_match_job($1) as f`, [job])).rows[0]!.f).toBe(true);
+  });
+
+  it('keeps all of it away from browsers', async () => {
+    await fails(as(ALICE, `select * from public.claim_helper_tracks($1, $2, 5, 120)`, [pl, ALICE]));
+    await fails(as(ALICE, `select * from public.helper_leased_tracks($1, $2)`, [ALICE, tracks]));
+    await fails(as(ALICE, `select public.release_helper_tracks($1, $2, false)`, [ALICE, tracks]));
+    await fails(as('anon', `select * from public.claim_helper_tracks($1, $2, 5, 120)`, [pl, ALICE]));
+    await fails(as(ALICE, `select public.finish_match_job(gen_random_uuid())`));
+    // Owners can't lease, mark, match or change the status of their own tracks.
+    await fails(as(ALICE, `update public.playlist_tracks set helper_id = $1, helper_until = now() + interval '1 hour' where playlist_id = $2`, [ALICE, pl]));
+    await fails(as(ALICE, `update public.playlist_tracks set helper_checked = true where playlist_id = $1`, [pl]));
+    await fails(as(ALICE, `update public.playlist_tracks set status = 'playable' where playlist_id = $1`, [pl]));
+    await fails(as(ALICE, `insert into public.audio_matches (song_id, provider, provider_track_id, status) values ($1, 'itunes', '1', 'accepted')`, [songs[1]]));
+    await fails(as(ALICE, `update public.audio_matches set status = 'accepted' where song_id = $1`, [songs[0]]));
+  });
+});

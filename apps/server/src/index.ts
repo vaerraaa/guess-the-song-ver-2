@@ -1,9 +1,11 @@
 // Guess the Song game server: HTTP health check + WebSocket rooms.
 //   npm run dev -w server      (reads apps/web/.env.local for the Supabase keys)
 
-import { createServer } from 'node:http';
+import { type IncomingMessage, type ServerResponse, createServer } from 'node:http';
+import { lookupItunesTracks } from '@gts/core';
 import { createClient } from '@supabase/supabase-js';
 import { WebSocketServer } from 'ws';
+import { Helpers, createHelperStore, readJson, sendJson } from './helpers.ts';
 import { Hub } from './hub.ts';
 import { Matcher } from './matcher.ts';
 import { originAllowed, parseOrigins } from './origins.ts';
@@ -34,17 +36,68 @@ const db = createClient(SUPABASE_URL, SECRET_KEY, { auth: { persistSession: fals
 /** A Supabase access token → its user id, verified against the project's signing keys. */
 async function verifyToken(token: string): Promise<string | null> {
   if (token.length > 8_000) return null;
-  const { data, error } = await db.auth.getClaims(token);
-  const sub = data?.claims?.sub;
-  return !error && typeof sub === 'string' ? sub : null;
+  try {
+    const { data, error } = await db.auth.getClaims(token);
+    const sub = data?.claims?.sub;
+    return !error && typeof sub === 'string' ? sub : null;
+  } catch {
+    return null; // malformed token
+  }
 }
 
 const hub = new Hub(createSupabaseStore(db), verifyToken);
-const matcher = new Matcher(db, { storefronts: MATCH_STOREFRONTS.length ? MATCH_STOREFRONTS : ['US'], searchesPerMinute: MATCH_SEARCHES_PER_MINUTE });
+const storefronts = MATCH_STOREFRONTS.length ? MATCH_STOREFRONTS : ['US'];
+const matcher = new Matcher(db, { storefronts, searchesPerMinute: MATCH_SEARCHES_PER_MINUTE });
+// Owners' browsers help match their playlists; every find is checked again here (helpers.ts).
+const helpers = new Helpers({
+  store: createHelperStore(db),
+  storefronts,
+  lookup: (ids, storefront) => matcher.limited(() => lookupItunesTracks(ids, storefront)),
+  save: (track, outcome) => matcher.saveOutcome(track, outcome),
+});
+
+/** /helper/claim and /helper/submit: signed-in players on an allowed site only. */
+async function helperRoute(req: IncomingMessage, res: ServerResponse, kind: 'claim' | 'submit') {
+  const auth = req.headers.authorization ?? '';
+  const userId = auth.startsWith('Bearer ') ? await verifyToken(auth.slice(7)) : null;
+  if (!userId) return sendJson(res, { status: 401, body: { error: 'sign in' } });
+  const body = await readJson(req, 16 * 1024);
+  if (body === null) return sendJson(res, { status: 400, body: { error: 'body' } });
+  sendJson(res, kind === 'claim' ? await helpers.claim(userId, body) : await helpers.submit(userId, body));
+}
 
 const http = createServer((req, res) => {
   const origin = req.headers.origin;
-  if (origin && isAllowed(origin)) res.setHeader('access-control-allow-origin', origin);
+  if (origin && isAllowed(origin)) {
+    res.setHeader('access-control-allow-origin', origin);
+    res.setHeader('vary', 'origin');
+  }
+  const helper = req.url === '/helper/claim' ? 'claim' : req.url === '/helper/submit' ? 'submit' : null;
+  if (helper) {
+    if (!origin || !isAllowed(origin)) {
+      res.writeHead(403).end();
+      return;
+    }
+    if (req.method === 'OPTIONS') {
+      res
+        .writeHead(204, {
+          'access-control-allow-methods': 'POST',
+          'access-control-allow-headers': 'authorization, content-type',
+          'access-control-max-age': '600',
+        })
+        .end();
+      return;
+    }
+    if (req.method !== 'POST') {
+      res.writeHead(405).end();
+      return;
+    }
+    helperRoute(req, res, helper).catch((error) => {
+      console.error(`[helpers] ${helper} failed`, error);
+      if (!res.headersSent) sendJson(res, { status: 500, body: { error: 'server' } });
+    });
+    return;
+  }
   if (req.url === '/health' || req.url === '/') {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     const m = matcher.status();

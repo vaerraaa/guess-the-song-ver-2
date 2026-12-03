@@ -8,9 +8,12 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef } from 'react';
 import type { MatchState } from '@/lib/playlists';
 import { createClient } from '@/lib/supabase/client';
+import { useMatchHelper } from './useMatchHelper';
 
 /** Songs matched per minute: Apple allows about 20 searches a minute, and a few songs need two. */
 const SONGS_PER_MINUTE = 17;
+/** What the owner's browser adds while it helps (it keeps to 18 calls a minute). */
+const HELPER_SONGS_PER_MINUTE = 15;
 
 export function MatchProgress({
   playlistId,
@@ -30,6 +33,8 @@ export function MatchProgress({
 }) {
   const router = useRouter();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // While this page is open, this browser searches Apple too (see useMatchHelper).
+  const helping = useMatchHelper(playlistId, pending > 0);
 
   useEffect(() => {
     if (!pending) return;
@@ -63,8 +68,10 @@ export function MatchProgress({
 
   if (!pending) return null;
   const done = total - pending;
-  const minutes = Math.max(1, Math.ceil(pending / SONGS_PER_MINUTE));
-  const paused = state.phase === 'offline' || state.phase === 'off';
+  const serverPaused = state.phase === 'offline' || state.phase === 'off';
+  const paused = serverPaused && !helping;
+  const perMinute = (serverPaused ? 0 : SONGS_PER_MINUTE) + (helping ? HELPER_SONGS_PER_MINUTE : 0);
+  const minutes = Math.max(1, Math.ceil(pending / Math.max(1, perMinute)));
   const Icon = paused ? PauseCircle : LoaderCircle;
 
   return (
@@ -80,6 +87,7 @@ export function MatchProgress({
       <p className="text-haze">
         <Explanation state={state} minutes={minutes} />
       </p>
+      {helping ? <p className="text-haze">Your browser is helping match songs while this page is open.</p> : null}
       {playable >= minimum ? (
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
           <p className="text-haze">

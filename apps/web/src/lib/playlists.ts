@@ -474,7 +474,8 @@ export async function retryTracks(user: CurrentUser, playlistId: string, trackId
   const admin = createAdminClient();
   let query = admin
     .from('playlist_tracks')
-    .update({ status: 'pending', status_reason: 'Waiting to be matched to an audio preview.' })
+    // Browsers may help with these again (helper_checked marks songs a browser already tried).
+    .update({ status: 'pending', status_reason: 'Waiting to be matched to an audio preview.', helper_checked: false, helper_id: null, helper_until: null })
     .eq('playlist_id', playlistId)
     .in('status', ['unavailable', 'failed', 'needs_review']);
   if (trackId) query = query.eq('id', trackId);
