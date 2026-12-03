@@ -260,11 +260,12 @@ function PickedBy({ players }: { players: PlayerView[] }) {
   );
 }
 
-/** What a player answered, for the scoreboard during the reveal. */
-function pickLabel(pick: PlayerView['pick']): string {
-  if (!pick) return 'No answer';
-  if (pick.choice !== undefined) return `Picked ${LETTERS[pick.choice] ?? '?'}`;
-  return `“${pick.guess ?? ''}”`;
+/** What a player answered, for the scoreboard during the reveal: bold and bright, so it stands out. */
+function PickLabel({ pick }: { pick: PlayerView['pick'] }) {
+  if (!pick) return <>No answer</>;
+  return (
+    <span className="font-bold text-paper">{pick.choice !== undefined ? `Picked ${LETTERS[pick.choice] ?? '?'}` : `“${pick.guess ?? ''}”`}</span>
+  );
 }
 
 function ChoiceAnswers({ view, q, locked }: { view: GameView; q: QuestionView; locked: boolean }) {
@@ -543,15 +544,17 @@ function ScoreRow({ p, place, you, host, revealing }: { p: PlayerView; place: nu
           {you ? <span className="text-sm font-normal text-dim">(you)</span> : null}
         </span>
         <span className="block truncate text-xs text-dim">
-          {!p.active
-            ? 'Left the game'
-            : !p.connected
-              ? 'Reconnecting…'
-              : revealing && p.pick !== undefined
-                ? pickLabel(p.pick)
-                : p.streak >= 2
-                  ? `${p.streak} in a row`
-                  : ' '}
+          {!p.active ? (
+            'Left the game'
+          ) : !p.connected ? (
+            'Reconnecting…'
+          ) : revealing && p.pick !== undefined ? (
+            <PickLabel pick={p.pick} />
+          ) : p.streak >= 2 ? (
+            `${p.streak} in a row`
+          ) : (
+            ' '
+          )}
         </span>
       </span>
       {revealing && p.lastRound ? (
