@@ -9,7 +9,7 @@ src/index.ts    HTTP (GET /health) + WebSocket upgrade on /ws, origin check, hea
 src/hub.ts      connections ↔ rooms: session check, rate limits, per-player views
 src/engine.ts   one RoomEngine per open room: rounds, answers, scoring, snapshots
 src/store.ts    Supabase (service_role) reads and writes
-src/audio.ts    fresh preview links (iTunes Lookup API) and catalogue search (iTunes Search API)
+src/audio.ts    fresh preview links and artist song lists (iTunes Lookup API), and catalogue search (iTunes Search API)
 src/matcher.ts  background matching of imported songs (queue in background_jobs)
 scripts/        debugging aids: playlist-status.ts, try-match.ts
 test/           engine tests with a hand-driven clock and an in-memory store
@@ -57,10 +57,12 @@ Importing a playlist queues a job in `background_jobs`. The web app then calls `
 - For each song the worker tries, in order:
   1. an accepted match for the same song;
   2. an accepted match for the same ISRC;
-  3. a search of the iTunes catalogue in each storefront, scored with `scoreCandidate` from `packages/core`.
+  3. a search of the iTunes catalogue in each storefront, scored with `scoreCandidate` from `packages/core`;
+  4. if nothing is certain yet, the artist's own song list (Lookup API, up to 200 songs per storefront). Apple's search leaves out explicit recordings, so for many rap songs it only returns covers and karaoke; the artist's list still has the originals. Each artist's list is cached for 6 hours.
+- "Look again" on a playlist sends its unavailable and needs-review songs through this again. Previews the owner ruled out stay ruled out.
 - A score of 0.85 or more is accepted, 0.6 to 0.85 asks the playlist owner, and anything lower is "unavailable".
 - A line like "A - B" might be "Artist - Title", so it is scored both ways round. If the swapped reading wins, the track moves to the right song record.
-- Searches are limited to 16 a minute. If Apple answers "too many requests", the worker waits a minute and tries again.
+- Searches and lookups share one limit of 16 calls a minute. If Apple answers "too many requests", the worker waits a minute and tries again.
 - `finish_match_job` closes a job only when no song in the playlist is still pending, so songs added during a run aren't lost.
 
 ## Deploying on Render (free)

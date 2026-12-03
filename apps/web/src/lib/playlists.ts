@@ -464,7 +464,11 @@ export async function reviewTrack(user: CurrentUser, playlistId: string, trackId
   await admin.from('playlist_tracks').update({ status: 'unavailable', status_reason: 'You said the closest preview was a different song.' }).eq('id', trackId);
 }
 
-/** Look again for songs that couldn't be matched (one, or all of them). */
+/**
+ * Look again for songs that couldn't be matched, or only matched uncertainly (one, or all of
+ * them): matching improves over time, so a second search may find the real recording. Previews
+ * the owner ruled out stay ruled out.
+ */
 export async function retryTracks(user: CurrentUser, playlistId: string, trackId?: string) {
   await requireOwnedPlaylist(user, playlistId);
   const admin = createAdminClient();
@@ -472,7 +476,7 @@ export async function retryTracks(user: CurrentUser, playlistId: string, trackId
     .from('playlist_tracks')
     .update({ status: 'pending', status_reason: 'Waiting to be matched to an audio preview.' })
     .eq('playlist_id', playlistId)
-    .in('status', ['unavailable', 'failed']);
+    .in('status', ['unavailable', 'failed', 'needs_review']);
   if (trackId) query = query.eq('id', trackId);
   const { data } = await query.select('id');
   if (data?.length) await queueMatching(playlistId);

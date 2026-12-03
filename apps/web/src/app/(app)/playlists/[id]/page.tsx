@@ -125,11 +125,11 @@ async function PlaylistDetail({ params }: { params: PageProps<'/playlists/[id]'>
           <h2 id="songs" className="text-xl font-bold">
             Songs
           </h2>
-          {isOwner && playlist.unavailableCount ? (
+          {isOwner && (playlist.unavailableCount || playlist.reviewCount) ? (
             <form action={retryAll}>
               <button type="submit" className="btn btn-ghost btn-sm">
                 <RotateCcw aria-hidden className="size-4" />
-                Look again for unavailable songs
+                Look again for unmatched songs
               </button>
             </form>
           ) : null}

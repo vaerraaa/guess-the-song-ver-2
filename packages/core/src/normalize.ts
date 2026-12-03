@@ -9,7 +9,7 @@ const VERSION_TAG =
 
 /** Tags that make a recording a *different* version for matching purposes. */
 export const ALTERNATE_VERSION =
-  /\b(remix|live|karaoke|instrumental|cover|sped up|slowed|acoustic|unplugged|reprise|mashup|tribute|made famous|8d|lo ?fi|demo)\b/;
+  /\b(remix|live|karaoke|instrumental|cover|sped up|slowed|acoustic|unplugged|reprise|mashup|tribute|made famous|8d|lo ?fi|demo|mixed)\b/;
 
 /** Lowercase, strip accents and punctuation, collapse whitespace. "&" becomes "and". */
 export function basicNormalize(text: string): string {
